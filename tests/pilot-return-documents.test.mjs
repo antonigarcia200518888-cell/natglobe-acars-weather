@@ -52,7 +52,7 @@ test('SVG preview captures the same positions, fonts, lines and rectangles as th
   assert.equal((await PDFDocument.load(await pdf.save())).getPageCount(),1);
 });
 
-function lockFixture(fetcher,storage=new Map()) {
+function lockFixture(fetcher,storage=new Map(),handoff=null) {
   let time=1800000000000;
   const nodes=new Map(),events=new Map(),timers=new Map(),classes=new Set(),calls=[];let timerId=0,modal;
   const make=()=>({dataset:{},children:[],listeners:{},value:'code',disabled:false,hidden:false,
@@ -62,13 +62,28 @@ function lockFixture(fetcher,storage=new Map()) {
   const win={addEventListener:(k,fn)=>events.set('window:'+k,fn),dispatchEvent(){},PublicKeyCredential:{},SimpleWebAuthnBrowser:{startAuthentication:async()=>({id:'synthetic'})}};win.top=win;
   const doc={hidden:false,readyState:'complete',activeElement:make(),documentElement:{classList:{add:k=>classes.add(k),remove:k=>classes.delete(k)}},body:make(),
     createElement:()=>modal=make(),addEventListener:(k,fn)=>events.set(k,fn)};
-  const ctx={window:win,document:doc,sessionStorage:{getItem:()=>null,removeItem(){}},Date:{now:()=>time},Promise,CustomEvent:class {},
+  const ctx={window:win,document:doc,sessionStorage:{getItem:()=>handoff,removeItem(){}},Date:{now:()=>time},Promise,CustomEvent:class {},
     localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},
     AbortSignal,fetch:async(url,options)=>{calls.push(url);return fetcher?fetcher(url,options):{ok:true,json:async()=>url==='/api/pilot-session'?{session:{role:'COMMANDER',name:'QA',exp:1800043200}}:{role:'COMMANDER',name:'QA'}};},
     setTimeout:(fn,delay)=>{timers.set(++timerId,{fn,delay});return timerId;},clearTimeout:id=>timers.delete(id)};
   vm.runInNewContext(read('public/pilot-session-lock.js'),ctx);
   return {win,doc,by,events,timers,classes,calls,modal,advance:ms=>time+=ms};
 }
+
+test('login handoff survives visibility races without a second logo, logout or lock',async()=>{
+  const f=lockFixture(null,new Map(),1799999970000);
+  f.doc.hidden=true;f.events.get('visibilitychange')();
+  await tick();
+  f.doc.hidden=false;f.events.get('visibilitychange')();await tick();
+  assert.equal(f.win.NGAPilotLock.locked,false);
+  assert.deepEqual(f.calls,['/api/pilot-session']);
+  assert.equal(f.timers.size,0);
+  assert.ok(!f.modal.open);
+  f.win.NGAPilotLock.lock();await tick();
+  assert.equal(f.modal.dataset.phase,'unlock');
+  f.events.get('window:pagehide')();f.events.get('window:pageshow')({persisted:true});
+  assert.equal(f.timers.size,0);
+});
 
 test('privacy cover resumes at 59:59.999 but requires login at one hour even with duplicate hide events',async()=>{
   const f=lockFixture();await tick();

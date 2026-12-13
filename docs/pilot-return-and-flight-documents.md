@@ -9,7 +9,7 @@ This is the first increment of the comprehensive pilot-experience request, not a
 1. Remove the OFP viewer's navigation trap while preserving the existing flight record and PDF generator.
 2. Place OFP and Journey Log in one reader with stable return controls and a common saved-data source.
 3. Make actual movements explicit dated UTC records, with chronology validation.
-4. Implement the requested five-second branded splash and fresh verification on foreground return, keeping the current editor in memory.
+4. Show the five-second branded splash on first launch and after an hour away, keeping the current editor in memory.
 5. Simplify the dock, remove the unwanted aircraft model viewer, then run API, unit and browser checks before deployment.
 
 ## Bugs fixed / features delivered
@@ -20,7 +20,7 @@ This is the first increment of the comprehensive pilot-experience request, not a
 - Journey Log body uses the existing embedded Courier New font. It includes saved flight identity, route, crew, dated actual movements, actual airborne/block durations and briefing notes. Long notes wrap and paginate. It is explicitly not a maintenance release or an automatically confirmed crew logbook entry.
 - Manual movement controls now require a full UTC date and time. Invalid calendar dates and out-of-order movements are rejected server-side. Midnight is not inferred. Existing local-time API callers remain compatible; the new UI uses the explicit UTC path. Legacy clock-only records are retained and are not used to fabricate dated durations.
 - Actual movements moved into **Flight schedule**; the separate Journey Log stage is gone. Seven larger, wrapping section controls remain. iPad movement cards use two columns rather than a three-plus-one arrangement; small screens stack them.
-- The five-second branded splash remains on sign-in and fresh unlock. Switching workspaces or a short return does not replay it.
+- The five-second branded splash runs on first launch and after one hour away. Signing in, manual lock, switching workspaces, retrying unlock or a short return does not replay it.
 - The cockpit is covered immediately on backgrounding. At one hour away, on session expiry or on clock reversal the pilot must unlock again. A cold reopen checks the signed session before permitting short resume. This is a foreground UI lock, not a change to the server's cookie lifetime. Manual **Lock Pilot Ops** remains available. The separately encrypted downloaded logbook requires its own passphrase on a cold launch.
 - An inactive pilot profile is now rejected during passkey verification.
 - Dock: **Map | Flights | Plan | Weather | More**. Secondary workspaces remain available under More. Removed the unwanted 3D airframe viewer, its launch affordances, scripts and Three.js dependency. Aircraft profiles/status, the map globe and track replay remain intact. Deleted scripts are recoverable from Git history.
@@ -38,7 +38,7 @@ This is the first increment of the comprehensive pilot-experience request, not a
 ## Authentication behavior and limits
 
 - Register a device passkey from the existing **Crew → Device access** flow after code sign-in. The unlock screen provides **Use Face ID / Touch ID**; the browser requires a user gesture and the OS may offer its device PIN. A web app cannot force a specific biometric method.
-- The user chose locking on every foreground return because installed web apps cannot reliably distinguish closing from app switching. OS authentication sheets are excluded while a verification is in progress.
+- Foreground return uses elapsed wall time, including suspended tabs. OS authentication sheets are excluded while a verification is in progress.
 - Unlock currently requires the server. Offline return fails closed with a reconnect/retry message; offline authentication and protected flight-package access require a separate design and are not simulated.
 - This is a foreground privacy/session re-verification gate, not encryption of browser memory or secure erasure of prior downloads. A killed/reloaded browser process cannot preserve unsaved in-memory edits; save important work. Downloaded PDF files are outside this gate.
 - Existing passkey/domain binding still applies. Register/use the passkey on the same domain used for the installed app.

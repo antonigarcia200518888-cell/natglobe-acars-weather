@@ -3,6 +3,7 @@ import {esc as e,download,readTransfer,mapTransfer,sheet,vaultArchive} from './l
 import {spread,printHTML} from './logbook-spread.js';
 import {createArchive,openArchive,verifySnapshot,archiveLimit,checksum} from './ledger-archive.js';
 import {unlockCopy,provision} from './ledger-offline.js';
+import {activityWindow} from './logbook-insights.js';
 
 const field=document.body.classList.contains('lb-field');
 let cache,restore,fieldMessage='',hiddenAt,syncing=false;
@@ -14,7 +15,13 @@ document.body.append(reader);
 reader.addEventListener('cancel',ev=>{ev.preventDefault();full=false;render();});
 const api='/api/pilot-ledger';
 const tabs={overview:'Pilot overview',book:'Digital logbook',add:'Add flight',history:'Flight history',currency:'Currency & recency',stats:'Statistics',licences:'Licences & qualifications',aircraft:'Aircraft',endorsements:'Endorsements',documents:'Documents',career:'Career progress',transfer:'Import & export',audit:'Audit & verification',crew:'Crew records'};
-let state,view='overview',flight={},page=1,side=innerWidth<960?'left':'both',paper=true,review=false,zoom=100,full=false,editQ={},query={},assessment=today(),options={},filterAgency='Both',error='',pending=false;
+let state,view='overview',flight={},page=1,side=innerWidth<960?'left':'both',paper=true,review=false,zoom=100,full=false,editQ={},query={},assessment=today(),options={},error='',pending=false;
+let includeFAA=false, report='activity', measure='total', monthOffset=0, returnTo=null;
+function readPreferences(){
+  try{includeFAA=localStorage.getItem('nga-lb-faa:'+state.owner)==='yes';}catch{includeFAA=false;}
+}
+const shownResults=c=>c.results.filter(r=>r.agency==='EASA'||includeFAA);
+const visibleQualification=q=>includeFAA||!['FAA certificate','FAA medical','FAA IR','Flight review','Review alternative','IPC','Part 107'].includes(q.type);
 let fileData,preview,originals,mapping={},fileLabel,docSearch='',geo,drills=[],selection=null;
 const button=(text,cmd,cls='')=>'<button type="button" class="'+cls+'" data-cmd="'+e(cmd)+'">'+e(text)+'</button>';
 const actions=(...a)=>'<div class="lb-actions">'+a.join('')+'</div>';
@@ -52,6 +59,7 @@ function message(text){
 }
 async function reload(){
   state=await request();error='';
+  readPreferences();
   if(!root.dataset.ready){page=limits();root.dataset.ready='yes';}
   home();
 }
@@ -61,9 +69,10 @@ async function write(path,data,next=view){
 }
 function reminders(c,d){
   const intervals=state.settings.remind||[90,60,30,14,7];
-  const events=[...state.qualifications.filter(q=>q.expiry&&q.status!=='Superseded').map(q=>[q.title,q.expiry]),
-    ...state.documents.filter(d=>d.metadata.expiry&&!state.documents.some(v=>v.previous===d.id)).map(d=>[d.name,d.metadata.expiry]),['FAA review',c.reviewEnd],
-    ...c.results.filter(r=>r.recorded>=r.target).map(r=>[r.agency+(r.night?' night':' general')+' count',r.expiry])];
+  const events=[...state.qualifications.filter(q=>visibleQualification(q)&&q.expiry&&q.status!=='Superseded').map(q=>[q.title,q.expiry]),
+    ...state.documents.filter(d=>d.metadata.expiry&&!state.documents.some(v=>v.previous===d.id)).map(d=>[d.name,d.metadata.expiry]),
+    ...(includeFAA?[['FAA review',c.reviewEnd]]:[]),
+    ...shownResults(c).filter(r=>r.recorded>=r.target).map(r=>[r.agency+(r.night?' night':' general')+' count',r.expiry])];
   return unique(events.flatMap(([k,v])=>{
     if(!v||!intervals.length)return [];
     const left=daysLeft(v,d),stage=Math.min(...intervals.filter(n=>n>=left));
@@ -74,11 +83,11 @@ function reminders(c,d){
 function home(){
   const el=document.getElementById('lbHome');
   const d=today(),c=currency(state.flights,state.qualifications,d),s=stats(state.flights);
-  const next=state.qualifications.filter(q=>q.expiry>=d&&q.status!=='Superseded').sort((a,b)=>a.expiry.localeCompare(b.expiry))[0];
+  const next=state.qualifications.filter(q=>visibleQualification(q)&&q.expiry>=d&&q.status!=='Superseded').sort((a,b)=>a.expiry.localeCompare(b.expiry))[0];
   el.innerHTML='<summary>Pilot status · '+fmt(s,'total')+' · '+reminders(c,d).length+' reminders</summary>'+
     note('Year '+fmt(stats(state.flights.filter(f=>f.date.startsWith(d.slice(0,4)))),'total')+' · Last 90 days '+manned(state.flights).filter(f=>f.date>addDays(d,-90)).length+' flights')+
-    note('Recorded only · '+c.results.map(r=>r.agency+(r.night?' night ':' ')+r.recorded+'/'+r.target).join(' · '))+
-    note('Next: '+(next?next.title+' '+next.expiry:'—')+' · Medical printed: '+(state.qualifications.find(q=>q.type==='Medical'&&q.status!=='Superseded')?.expiry||'—')+' · Review: '+(c.reviewEnd||'—')+' · SEP '+fmt(c.working,'total')+'/12:00');
+    note('Recorded only · '+shownResults(c).map(r=>r.agency+(r.night?' night ':' ')+r.recorded+'/'+r.target).join(' · '))+
+    note('Next: '+(next?next.title+' '+next.expiry:'—')+' · Medical printed: '+(state.qualifications.find(q=>q.type==='Medical'&&q.status!=='Superseded')?.expiry||'—')+(includeFAA?' · FAA review: '+(c.reviewEnd||'—'):'')+' · SEP '+fmt(c.working,'total')+'/12:00');
   el.hidden=false;
 }
 function history(list){
@@ -93,7 +102,7 @@ function overview(){
     grid(metric('Pilot in command',fmt(s,'pic')),metric('Dual received',fmt(s,'dual')),metric('Night',fmt(s,'night')),metric('Simulated instrument',fmt(s,'hood')),metric('Landings',fmt(s,'landings',false)))+
     (drafts.length?card('Awaiting confirmation',history(drafts)):'')+
     '<div class="lb-split">'+card('Recent flights',history(sorted(list).slice(0,5))+button('All flights','go:history'))+
-    card('Passenger experience',c.results.map(r=>'<p class="lb-line"><span>'+r.agency+(r.night?' · night':' · general')+'</span><b>'+r.recorded+' / '+r.target+'</b></p>').join('')+note('Recorded pairs only. Not a privileges check.')+button('Review evidence','go:currency'))+'</div>'+
+    card('Passenger experience',shownResults(c).map(r=>'<p class="lb-line"><span>'+r.agency+(r.night?' · night':' · general')+'</span><b>'+r.recorded+' / '+r.target+'</b></p>').join('')+note('Recorded pairs only. Not a privileges check.')+button('Review evidence','go:currency'))+'</div>'+
     (alerts.length?card('Dates to review',alerts.map(note).join('')):'')+
     '<details class="lb-card" '+(!list.length?'open':'')+'><summary>Profile & in-app reminders</summary><form id="lb-settings">'+
     input('name','Name for manual entries · restore a .nga backup before editing',state.name,'text','required maxlength="100"')+actions(...[90,60,30,14,7].map(n=>'<label><input type="checkbox" name="r'+n+'" '+((state.settings.remind||[90,60,30,14,7]).includes(n)?'checked':'')+'> '+n+' days</label>'))+
@@ -170,28 +179,40 @@ function drill(label,list,cls=''){
   return button(label,'drill:'+index,cls);
 }
 function recency(c=current()){
-  const agency=filterAgency;
-  const cards=c.results.filter(r=>agency==='Both'||r.agency===agency).map(r=>card(r.agency+' · '+(r.night?'Night passengers':'General passengers'),
-    '<p class="lb-line"><b>'+e(r.status)+'</b>'+link(r.ref,r.agency==='FAA'?faa(57):easa)+'</p>'+
-    (r.needs.length?note('Not established from verified records: '+r.needs.join(', ')+'.'):'')+
-    grid(metric('Recorded pairs',r.recorded+' / '+r.target,r.deficit+' remaining'),metric('Supported',r.supported+' / '+r.target,Math.max(0,r.target-r.supported)+' still needed'))+
-    note(r.takeoffs+' T/O · '+r.landings+(r.night&&r.agency==='FAA'?' full stops':' landings')+(r.agency==='EASA'?' · '+r.approaches+' supported approaches':''))+
-    note((r.expiry?'Count boundary '+r.expiry+' · '+daysLeft(r.expiry,assessment)+' days. ':'')+(r.supported<r.target?'Review missing evidence or log additional qualifying events.':'Check privileges, limitations and medical before carrying passengers.'))+
-    '<details><summary>Contributors & exclusions</summary>'+r.details.map(x=>'<div class="lb-line">'+button('#'+x.f.number+' · '+x.f.date,'edit:'+x.f.id)+'<small>'+e(x.boundary?x.to+' / '+x.ld+' · boundary '+x.boundary+' · ':'')+e(x.reason||'Supported')+'</small></div>').join('')+'</details>')).join('');
-  return note('As of '+assessment+' · '+ruleVersion+'. Calendar-day screen only; verify exact event times at the boundary. Counts never establish eligibility.')+
-    '<div class="lb-split">'+cards+'</div>'+
-    (agency==='FAA'?'':card('SEP Land · FCL.740.A',c.sep?note(c.start+' — '+c.sep.expiry+' · '+daysLeft(c.sep.expiry,assessment)+' days to printed expiry. Standard experience route.')+
+  function passengerCards(agency){
+    return '<div class="lb-split lb-passengers">'+c.results.filter(r=>r.agency===agency).map(r=>{
+      const caution=['Insufficient','Count expires soon','Pending documentation'].includes(r.status);
+      const tally=(label,count)=>'<div><small>'+label+'</small><strong>'+count+' <span>/ '+r.target+'</span></strong>'+
+        '<progress max="'+r.target+'" value="'+Math.min(count,r.target)+'" aria-label="'+label+'"></progress></div>';
+      return card(r.agency+' · '+(r.night?'Night passengers':'General passengers'),
+        '<div class="lb-line"><b class="lb-verdict'+(caution?' caution':'')+'">'+e(r.status)+'</b>'+link(r.ref,r.agency==='FAA'?faa(57):easa)+'</div>'+
+        '<div class="lb-tallies">'+tally('Recorded pairs',r.recorded)+tally('Supported',r.supported)+'</div>'+
+        note(r.takeoffs+' T/O · '+r.landings+(r.night&&r.agency==='FAA'?' full stops':' landings')+(r.agency==='EASA'?' · '+r.approaches+' supported approaches':''))+
+        (r.needs.length?note('Verify: '+r.needs.join(', ')+'.'):'')+
+        (r.expiry?note('Count boundary '+r.expiry+' · '+daysLeft(r.expiry,assessment)+' days.'):'')+
+        '<details><summary>Contributors & exclusions</summary>'+r.details.map(x=>'<div class="lb-line">'+button('#'+(x.f.number??'—')+' · '+x.f.date,'edit:'+x.f.id)+'<small>'+e(x.boundary?x.to+' / '+x.ld+' · boundary '+x.boundary+' · ':'')+e(x.reason||'Supported')+'</small></div>').join('')+'</details>');
+    }).join('')+'</div>';
+  }
+  const version=includeFAA?ruleVersion:ruleVersion.split(' / ')[0];
+  return note('As of '+assessment+' · '+version+'. Verify event times at the boundary. Counts alone do not establish eligibility.')+
+    passengerCards('EASA')+
+    card('SEP Land · FCL.740.A',c.sep?note(c.start+' — '+c.sep.expiry+' · '+daysLeft(c.sep.expiry,assessment)+' days to printed expiry. Standard experience route.')+
       grid(...[['Total','total',720],['PIC','pic',360],['Takeoffs','takeoffs',12],['Landings','landings',12]].map(([k,key,v])=>metric(k,fmt(c.working,key,v>12)+' / '+(v>12?hh(v):v),'Supported '+fmt(c.credit,key,v>12))),metric('FI / CRI',hh(c.training)+' / 01:00',c.exempt?'Exemption on record':'Document refresher'))+
-      note(c.checkOK?'Check on record · review examiner evidence':'Alternative: relevant check within final 3 months. Review any training exemption.')+drill('View SEP evidence',c.pool):note('Enter the actual SEP expiry to calculate the experience window.')))+
-    (agency==='EASA'?'':card('FAA review & instrument experience',grid(metric('§61.56 · review',c.reviewEnd||'Pending',c.review?'Last '+c.review.issue:'Add an endorsed review or alternative'),metric('§61.57(c) · approaches',c.instrument.count+' / 6','Hold: '+(c.instrument.hold?'yes':'unconfirmed')+' · Track: '+(c.instrument.track?'yes':'unconfirmed')))+
-      note(month(assessment,-6)+' to assessment · '+c.instrument.status+(c.instrument.until?' · supported through '+c.instrument.until:''))+drill('Instrument records',c.instrument.rows)))+
-    card('Privilege checks',state.qualifications.filter(q=>['FAA certificate','FAA medical','Medical','Licence','Endorsement','EASA IR','FAA IR'].includes(q.type)).map(q=>note(q.title+' · '+q.status+(q.expiry?' · printed '+q.expiry:''))).join('')+note('Printed dates are not a determination of fitness. Check original documents, restrictions, flight review, endorsements and foreign credit.'));
+      note(c.checkOK?'Check on record · review examiner evidence':'Alternative: relevant check within final 3 months. Review any training exemption.')+drill('View SEP evidence',c.pool):note('Enter the actual SEP expiry to calculate the experience window.'))+
+    (includeFAA?passengerCards('FAA')+card('FAA review & instrument experience',grid(metric('§61.56 · review',c.reviewEnd||'Pending',c.review?'Last '+c.review.issue:'Add an endorsed review or alternative'),metric('§61.57(c) · approaches',c.instrument.count+' / 6','Hold: '+(c.instrument.hold?'yes':'unconfirmed')+' · Track: '+(c.instrument.track?'yes':'unconfirmed')))+
+      note(month(assessment,-6)+' to assessment · '+c.instrument.status+(c.instrument.until?' · supported through '+c.instrument.until:''))+drill('Instrument records',c.instrument.rows)):'')+
+    card('Privilege checks',state.qualifications.filter(q=>visibleQualification(q)&&['FAA certificate','FAA medical','Medical','Licence','Endorsement','EASA IR','FAA IR'].includes(q.type)).map(q=>note(q.title+' · '+q.status+(q.expiry?' · printed '+q.expiry:''))).join('')+note('Printed dates are not a determination of fitness. Check original documents, restrictions, flight review, endorsements and foreign credit.'));
 }
 function currencyView(){
-  return '<form id="lb-currency" class="lb-grid">'+input('date','Assessment date',assessment,'date','required')+
-    select('agency','Authority',filterAgency,['Both','EASA','FAA'])+select('operation','Operation',options.dayOnly?'Day':'Day & night',['Day & night','Day'])+
-    input('className','EASA single-pilot class',options.className||'SEP Land')+input('faaClass','FAA airplane class',options.faaClass||'ASEL')+input('typeRating','Type if required',options.typeRating)+
-    '<label><input name="tailwheel" type="checkbox" '+(options.tailwheel?'checked':'')+'> FAA tailwheel</label><button class="prime">Recalculate</button></form>'+recency();
+  return '<form id="lb-currency" class="lb-card"><div class="lb-controls">'+
+    input('date','Assessment date',assessment,'date','required')+
+    select('operation','Operation',options.dayOnly?'Day':'Day & night',['Day & night','Day'])+
+    '<label class="lb-switch"><input name="includeFAA" type="checkbox" role="switch" '+(includeFAA?'checked':'')+'> Include FAA</label>'+
+    '<button class="prime">Recalculate</button></div>'+
+    '<details><summary>Class & type · '+e(options.className||'SEP Land')+(includeFAA?' / '+e(options.faaClass||'ASEL'):'')+'</summary>'+
+    grid(input('className','EASA single-pilot class',options.className||'SEP Land'),input('typeRating','Type if required',options.typeRating),
+       includeFAA?input('faaClass','FAA airplane class',options.faaClass||'ASEL')+'<label><input name="tailwheel" type="checkbox" '+(options.tailwheel?'checked':'')+'> FAA tailwheel</label>':'')+
+    '</details></form>'+recency();
 }
 function qualifications(endorsements){
   const list=state.qualifications.filter(q=>!endorsements||['Endorsement','Complex','Training','Flight review','IPC','SEP check'].includes(q.type)),q=editQ;
@@ -213,9 +234,11 @@ function modal(title,content){
   document.body.append(d);d.querySelector('button').onclick=()=>d.close();d.onclose=()=>d.remove();d.showModal();return d;
 }
 const ranges=['All time','Today','This week','This month','This year','Previous year','Last 30 days','Last 90 days','Last 12 months','Custom'];
-function filters(){
+function filters(compact=false){
   const list=state.flights;
-  return '<details class="lb-card"><summary>Filters · '+e(query.start||'Beginning')+' → '+e(query.end||'Latest')+' · '+rows().length+' rows</summary><form id="lb-filter">'+
+  const extra=Object.keys(query).filter(k=>query[k]&&!['start','end'].includes(k));
+  const details='<summary>Filters'+(extra.length?' ('+extra.length+')':'')+(compact?' · '+rows().length+' rows':' · '+e(query.start||'Beginning')+' → '+e(query.end||'Latest')+' · '+rows().length+' rows')+'</summary>';
+  return '<details class="'+(compact?'lb-filter-line':'lb-card')+'">'+details+'<form id="lb-filter">'+
     grid(select('period','Period','Custom',ranges),input('start','From',query.start,'date'),input('end','To',query.end,'date'),input('search','Find a flight',query.search,'search'),input('airport','Airport',query.airport),
     ...['registration','model','country','purpose','role','light','xc','instructorName','phase','evidence','status'].map(k=>select(k,labels[k]||({country:'Country',light:'Light',status:'Status'}[k])||(Array.isArray(flat[k])?k:flat[k]),query[k],[['','Any'],...unique(k==='country'?list.flatMap(f=>(f.places||[]).map(p=>p?.country)):k==='light'?['Day','Night']:list.map(f=>f[k]))])))+
     actions('<button class="prime">Apply filters</button>',button('Reset','clear'))+'</form></details>';
@@ -241,24 +264,75 @@ function groups(list,key){
   return [...map.entries()].sort(([a],[b])=>a.localeCompare(b));
 }
 function bars(title,series,mode='time'){
-  const sorted=series.map(([k,a,v])=>[k,a,v??(mode==='time'?stats(a).total:a.length)]);
-  const max=Math.max(1,...sorted.map(x=>x[2]));
-  if(mode==='count')sorted.sort((a,b)=>b[2]-a[2]);
-  return card(title,'<div class="lb-bars">'+sorted.map(([k,a,v])=>'<button type="button" data-cmd="drill:'+(drills.push(a)-1)+'" style="--pct:'+100*v/max+'%"><span>'+e(k)+'</span><b>'+(mode==='time'?hh(v):v)+'</b></button>').join('')+'</div>');
+  const ranked=series.map(([k,a,v,partial])=>[k,a,v??(mode==='time'?stats(a).total:a.length),partial]);
+  const max=Math.max(1,...ranked.map(x=>x[2]));
+  if(mode==='count')ranked.sort((a,b)=>b[2]-a[2]);
+  return card(title,!ranked.length?note('No data recorded.'):'<div class="lb-bars">'+ranked.map(([k,a,v,partial])=>
+    '<button type="button" '+(a.length?'data-cmd="drill:'+(drills.push(a)-1)+'"':'disabled')+'><span>'+e(k)+'</span><b>'+e(mode==='time'?hh(v):v)+(partial?'*':'')+'</b>'+
+    '<span class="lb-meter"><i style="width:'+100*v/max+'%"></i></span></button>').join('')+'</div>');
+}
+function segments(label,choices,value,cmd){
+  return '<div class="lb-segments" role="group" aria-label="'+e(label)+'">'+Object.entries(choices).map(([id,text])=>
+    '<button type="button" aria-pressed="'+(value===id)+'" data-cmd="'+cmd+':'+id+'">'+e(text)+'</button>').join('')+'</div>';
+}
+const calendarLabel=new Intl.DateTimeFormat('en-GB',{month:'short',timeZone:'UTC'});
+const measures={total:'Hours',flights:'Flights',landings:'Landings',running:'Cumulative'};
+function monthlyChart(list){
+  const window=activityWindow(list,measure,monthOffset);
+  monthOffset=window.offset;
+  const time=['total','running'].includes(measure);
+  const title=measure==='running'?'Cumulative hours':'Monthly '+measures[measure].toLowerCase();
+  const columns=window.points.map(({date,list:group,value,partial})=>{
+    const stamp=calendarLabel.format(new Date(date)),year=date.slice(0,4);
+    const number=value==null?'—':(time?hh(value):value)+(partial?'*':'');
+    const cmd=group.length?'data-cmd="drill:'+(drills.push(group)-1)+'"':'disabled';
+    return '<button type="button" '+cmd+' aria-label="'+e(stamp+' '+year+' · '+number+(group.length?' · Review flights':' · no flights'))+'">'+
+      '<b>'+e(number)+'</b><span class="lb-column"><i style="height:'+((value??0)/window.peak*100)+'%"></i></span>'+
+      '<span>'+stamp+'<small>'+year+'</small></span></button>';
+  }).join('');
+  return '<section class="lb-card lb-chart"><div class="lb-line"><h3>'+title+'</h3>'+
+    '<div class="lb-pager"><button aria-label="Previous six months" data-cmd="months:older" '+(window.older?'':'disabled')+'>‹</button>'+
+    '<button aria-label="Next six months" data-cmd="months:newer" '+(window.offset?'':'disabled')+'>›</button></div></div>'+
+    segments('Chart measure',measures,measure,'measure')+
+    '<div class="lb-columns">'+columns+'</div>'+note('Select a month to inspect '+(measure==='running'?'all filtered flights through that month.':'its flights.'))+'</section>';
+}
+function headline(list,s){
+  const values=[['total','Flight time'],['pic','PIC'],['dual','Dual'],['night','Night'],['hood','Sim. inst.'],['landings','Landings']];
+  return '<section class="lb-headline" aria-label="Flight totals">'+values.map(([k,label])=>{
+    const group=k==='total'?list:list.filter(f=>k==='landings'?f.dayLD||f.nightLD:f[k]>0);
+    return '<button type="button" '+(group.length?'data-cmd="drill:'+(drills.push(group)-1)+'"':'disabled')+'>'+
+      '<span>'+label+'</span><strong>'+e(fmt(s,k,k!=='landings'))+'</strong></button>';
+  }).join('')+'</section>';
 }
 function analytics(){
-  const list=manned(rows()),s=stats(list),months=groups(list,f=>f.date.slice(0,7));
-  let sum=0;
-  const path=months.map(([,a],i)=>[12+i*476/Math.max(1,months.length-1),140-125*(sum+=stats(a).total)/s.total]);
-  const trend='<svg viewBox="0 0 500 155" class="lb-trend"><polyline fill="none" stroke="currentColor" stroke-width="2" points="'+path.map(p=>p.join(',')).join(' ')+'"/>'+path.map(([x,y],i)=>'<circle cx="'+x+'" cy="'+y+'" r="7" fill="currentColor" data-cmd="drill:'+(drills.push(months.slice(0,i+1).flatMap(a=>a[1]))-1)+'"><title>'+months[i][0]+'</title></circle>').join('')+'</svg>';
-  return filters()+metrics(rows())+(!list.length?'':'<div class="lb-split">'+bars('Monthly hours',months)+bars('By year',groups(list,f=>f.date.slice(0,4)))+
-    card('Cumulative · '+hh(sum),trend+note(months[0][0]+' → '+months.at(-1)[0]))+
-    bars('Function & conditions',['pic','dual','day','night','local','xc'].filter(k=>s[k]!=null).map(k=>[k,list.filter(f=>k==='day'?f.night!=null&&f.total>f.night:k==='xc'?f.xc==='General XC':k==='local'?f.xc==='Local':f[k]>0),s[k]]))+
-    bars('Aircraft utilization',groups(list,f=>f.registration))+bars('Airport visits',groups(list,airports),'count')+
-    bars('Routes',groups(list,f=>airports(f).join(' → ')),'count')+bars('Duration',groups(list,f=>f.total<30?'< 30 min':f.total<60?'30–59 min':f.total<120?'1–2 h':'≥ 2 h'),'count')+
-    bars('Movements',months.flatMap(([k,a])=>['takeoffs','landings'].filter(x=>stats(a)[x]!=null).map(x=>[k+' '+x,a,stats(a)[x]])),'events')+
-    card('Flying days · darker = more time','<div class="lb-days">'+groups(list,f=>f.date).map(([d,a])=>'<button type="button" style="--heat:'+Math.min(90,20+stats(a).total/2)+'%" data-cmd="drill:'+(drills.push(a)-1)+'">'+d+'<br>'+hh(stats(a).total)+'</button>').join('')+'</div>')+'</div>'+
-    card('Flight geography','<div id="lb-map"></div>'+note('Recorded airports only · lines join landing points, not flown tracks. Select a marker to review flights.')));
+  const filtered=rows(),list=manned(filtered),s=stats(list);
+  const reports={activity:'Activity',routes:'Aircraft & routes',events:'Movements',figures:'All figures'};
+  const range=Object.keys(query).some(k=>query[k]);
+  const period=ranges.find(r=>{const p={period:r};setDates(p);return r!=='Custom'&&p.start===(query.start||'')&&p.end===(query.end||'');})||'Custom';
+  const head='<div class="lb-report-head">'+segments('Statistics report',reports,report,'report')+
+    select('lbPeriod','Period',period,ranges)+filters(true)+'</div>'+
+    (period==='Custom'?note((query.start||'Beginning')+' → '+(query.end||'Latest')):'')+headline(list,s);
+  const legend=note(s.flights+' confirmed flights · H:MM · — no data · * incomplete sum. Devices and drones are separate.');
+  if(report==='figures')return head+metrics(filtered);
+  if(!list.length)return head+card('No confirmed flights'+(range?' in this selection':''),note('Drafts and device entries do not count toward flight time.')+
+    actions(range?button('Clear filters','clear','prime'):button('Add flight','go:add','prime'),button('View history','go:history')));
+  if(report==='routes'){
+    return head+'<div class="lb-split">'+bars('Aircraft · hours',groups(list,f=>f.registration))+bars('Airport visits',groups(list,airports),'count')+
+      bars('Routes',groups(list,f=>airports(f).join(' → ')),'count')+bars('Duration',groups(list,f=>f.total<30?'< 30 min':f.total<60?'30–59 min':f.total<120?'1–2 h':'≥ 2 h'),'count')+'</div>'+
+      (field?'':card('Flight geography','<div id="lb-map"></div>'+note('Recorded airports only · lines join landing points, not flown tracks. Select a marker to review flights.')))+legend;
+  }
+  if(report==='events'){
+    const months=groups(list,f=>f.date.slice(0,7));
+    return head+'<div class="lb-split">'+bars('Takeoffs & landings',months.flatMap(([k,a])=>{
+      const totals=stats(a);
+      return ['takeoffs','landings'].filter(x=>totals[x]!=null).map(x=>[k+' '+x,a,totals[x],totals.partial.includes(x)]);
+    }),'events')+card('Flying days · hours','<div class="lb-days">'+groups(list,f=>f.date).map(([d,a])=>'<button type="button" style="--heat:'+Math.min(90,20+stats(a).total/2)+'%" data-cmd="drill:'+(drills.push(a)-1)+'">'+d+'<br>'+hh(stats(a).total)+'</button>').join('')+'</div>')+'</div>'+legend;
+  }
+  const split={pic:'Pilot in command',dual:'Dual received',day:'Day',night:'Night',local:'Local',xc:'Cross-country'};
+  const series=Object.entries(split).filter(([k])=>s[k]!=null).map(([k,name])=>[name,
+    list.filter(f=>k==='day'?f.night!=null&&f.total>f.night:k==='xc'?f.xc==='General XC':k==='local'?f.xc==='Local':f[k]>0),s[k],s.partial.includes(k)]);
+  return head+'<div class="lb-activity">'+monthlyChart(list)+bars('Flight time breakdown',series)+'</div>'+legend+
+    bars('By year · hours',groups(list,f=>f.date.slice(0,4)));
 }
 function mapView(){
   const box=root.querySelector('#lb-map');if(!box)return;
@@ -406,6 +480,23 @@ function validatePreview(){
     }catch(err){item.issue=err.message;}
   }
 }
+const destinations={
+  overview:['Overview','M3 3h7v8H3z M14 3h7v5h-7z M3 15h7v6H3z M14 12h7v9h-7z'],
+  book:['Logbook','M12 6Q8 3 2 5v15q6-2 10 1 4-3 10-1V5q-6-2-10 1v15'],
+  history:['History','M3 11a9 9 0 1 1 2 7 M3 5v6h6 M12 7v5l4 2'],
+  stats:['Statistics','M4 20v-6h3v6z M11 20V4h3v16z M18 20V9h3v11z'],
+  currency:['Currency','M21 12a9 9 0 1 1-9-9q2 0 4 1 M8 11l4 4 9-10']
+};
+function navigation(){
+  const icon=d=>'<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+d+'"/></svg>';
+  const items=Object.entries(destinations).map(([k,[label,d]])=>'<button type="button" data-cmd="go:'+k+'"'+
+    (view===k?' aria-current="page"':'')+'>'+icon(d)+'<span>'+label+'</span></button>').join('');
+  const choices=Object.entries(tabs).filter(([k])=>!field||!['transfer','crew'].includes(k));
+  return '<nav aria-label="Logbook sections" class="lb-nav">'+items+
+    '<label class="lb-more'+(Object.hasOwn(destinations,view)?'':' selected')+'">'+icon('M5 12h.1 M12 12h.1 M19 12h.1')+
+    '<span>More</span><select name="lbNavigate" data-native-select aria-label="All logbook sections">'+
+    choices.map(([k,label])=>'<option value="'+k+'" '+(view===k?'selected':'')+'>'+e(label)+'</option>').join('')+'</select></label></nav>';
+}
 function render(){
   geo?.remove();geo=null;drills=[];
   if(full&&view==='book'&&!reader.open){reader.append(root);reader.showModal();}
@@ -420,15 +511,18 @@ function render(){
     html=screens[view]();
   }else if(view!=='crew')html=card('Pilot logbook',note(error||'Opening private record…')+button('Retry','reload'));
   root.innerHTML='<header class="lb-head"><div><small>PILOT LOGBOOK'+(state?.local?' · LOCAL':'')+'</small><h2>'+e(view==='add'&&flight.id?'Flight #'+flight.number:tabs[view])+'</h2></div>'+
-    actions(select('lbNavigate','Workspace',view,Object.entries(tabs).filter(([k])=>!field||!['transfer','crew'].includes(k))),field?button('Lock copy','lockCopy'):button('Crew records','go:crew'),state?button('+ Flight','go:add','prime'):'' )+'</header>'+
-    (field?fieldBar():'')+
-    (state?'<nav class="lb-actions">'+['overview','book','history','currency','stats',field?'documents':'transfer'].map(k=>button(tabs[k],'go:'+k,k===view?'on':'')).join('')+'</nav>':'')+
+    (state?navigation():'')+
+    actions(view==='add'&&returnTo?button('‹ '+tabs[returnTo.view],'back'):'',
+      field?button('Lock copy','lockCopy'):'',state&&view!=='add'?button('+ Flight','go:add','prime'):'' )+'</header>'+
+    (field?fieldBar():'')+(!state&&!field?button('Crew records','go:crew'):'')+
     '<p role="status" hidden></p>'+html;
   timeline();
   if(field)restrictCopy();else mapView();
 }
 function navigate(next){
   if(field&&['crew','transfer'].includes(next))return;
+  if(next==='add'&&view!=='add')returnTo={view,scroll:document.querySelector('.efb-content').scrollTop};
+  if(next!=='add')returnTo=null;
   if(next!=='transfer')restore=null;
   view=next;selection=null;
   if(next==='add')flight={pilot:state.name,date:today(),depZone:'UTC',arrZone:'UTC'};
@@ -508,6 +602,13 @@ async function act(cmd){
     }
     case 'cancelRestore':restore=null;break;
     case 'go':return navigate(id);
+    case 'back':{
+      if(!returnTo)return;
+      const {view:target,scroll}=returnTo;
+      navigate(target);
+      document.querySelector('.efb-content').scrollTo(0,scroll);
+      return;
+    }
     case 'reload':await reload();break;
     case 'edit':navigate('add');flight=findFlight(id);break;
     case 'new':navigate('add');flight.number=+id;break;
@@ -543,7 +644,10 @@ async function act(cmd){
       const data=await request('/estimate',{record:{...flight,...formData(root.querySelector('#lb-flight'))}});
       root.querySelector('#lb-solar').innerHTML=showSolar(data.solar);return;
     }
-    case 'clear':query={};break;
+    case 'clear':query={};monthOffset=0;break;
+    case 'report':report=id;break;
+    case 'measure':measure=id;break;
+    case 'months':monthOffset+=id==='older'?6:-6;break;
     case 'qual':editQ=state.qualifications.find(q=>q.id===id);document.querySelector('.efb-content').scrollTo(0,0);break;
     case 'newQ':editQ={};break;
     case 'doc':{
@@ -617,7 +721,7 @@ async function submit(form,submitter){
       form.reset();
       const unlocked=await unlockCopy(data.passphrase);
       if(!form.isConnected||document.hidden)return;
-      cache=unlocked;state=cache.display();view='overview';page=limits();fieldMessage='';render();return syncCopy();
+      cache=unlocked;state=cache.display();readPreferences();view='overview';page=limits();fieldMessage='';render();return syncCopy();
     }
     case 'lb-secure':{
       if(data.passphrase!==data.repeat)throw Error('Passphrases differ.');
@@ -665,9 +769,17 @@ async function submit(form,submitter){
       const saved=await write('/flight',{record,confirm:confirmEntry},'history');
       page=saved.spread;query={};render();return;
     }
-    case 'lb-currency':assessment=data.date;filterAgency=data.agency;options={...data,dayOnly:data.operation==='Day'};break;
+    case 'lb-currency':{
+      const nextFAA=!!data.includeFAA;
+      assessment=data.date;
+      options={...options,...data,dayOnly:data.operation==='Day',tailwheel:includeFAA?!!data.tailwheel:options.tailwheel};
+      includeFAA=nextFAA;
+      try{localStorage.setItem('nga-lb-faa:'+state.owner,includeFAA?'yes':'no');}catch{}
+      if(!field)home();
+      break;
+    }
     case 'lb-qualification':await write('/qualification',{record:{...editQ,...data}});editQ={};break;
-    case 'lb-filter':setDates(data);delete data.period;if(data.end&&data.start>data.end)throw Error('Check filter dates.');query=data;break;
+    case 'lb-filter':setDates(data);delete data.period;if(data.end&&data.start>data.end)throw Error('Check filter dates.');query=data;monthOffset=0;break;
     case 'lb-search':docSearch=data.search;break;
     case 'lb-upload':{
       const {file,docId,...metadata}=data;
@@ -722,6 +834,13 @@ root.addEventListener('submit',ev=>{ev.preventDefault();run(()=>submit(ev.target
 root.addEventListener('input',ev=>{if(ev.target.closest('#lb-flight'))timeline();});
 root.addEventListener('change',ev=>{
   const {name,value}=ev.target;
+  if(name==='includeFAA')return ev.target.form.requestSubmit();
+  if(name==='lbPeriod'){
+    const details=root.querySelector('.lb-filter-line');
+    if(value==='Custom'){details.open=true;details.querySelector('[name=start]').focus();return;}
+    const window={period:value};setDates(window);
+    query={...query,start:window.start,end:window.end};monthOffset=0;render();
+  }
   if(ev.target.closest('#lb-import')&&/^i\d+$/.test(name))preview[Number(name.slice(1))].excluded=!ev.target.checked;
   if(name==='lbNavigate')navigate(value);
   if(name==='lbPage'){page=Number(value);render();}

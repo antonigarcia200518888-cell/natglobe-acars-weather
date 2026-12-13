@@ -1,5 +1,5 @@
-const PILOT_SHELL_CACHE = 'nga-pilot-shell-2026-12-v47';
-const PILOT_STYLESHEET_VERSION = '2026-12-13-2';
+const PILOT_SHELL_CACHE = 'nga-pilot-shell-2026-12-v48';
+const PILOT_STYLESHEET_VERSION = '2026-12-14-1';
 const PILOT_EFB_STYLESHEETS = [
   `/pilot-efb.css?v=${PILOT_STYLESHEET_VERSION}`,
   `/pilot-app-reference.css?v=${PILOT_STYLESHEET_VERSION}`,
@@ -22,7 +22,7 @@ const PILOT_SHELL_ASSETS = [
   '/pilot-fieldbook.html','/ledger-archive.js','/ledger-offline.js',
   `/pilot-ledger.css?v=${PILOT_STYLESHEET_VERSION}`,
   `/pilot-ledger.js?v=${PILOT_STYLESHEET_VERSION}`,
-  '/logbook-core.js', '/logbook-spread.js', '/logbook-transfer.js', '/vendor/ledger-zip.js',
+  '/logbook-core.js', '/logbook-insights.js', '/logbook-spread.js', '/logbook-transfer.js', '/vendor/ledger-zip.js',
   '/pilot-offline.html',
   `/pilot-ofp-layout.js?v=${PILOT_STYLESHEET_VERSION}`,
   `/pilot-weather-workspace.css?v=${PILOT_STYLESHEET_VERSION}`,
@@ -113,8 +113,8 @@ self.addEventListener('fetch', event => {
 
   const shellAsset = PILOT_SHELL_ASSETS.find(asset => new URL(asset, self.location.origin).pathname === url.pathname);
   if (shellAsset) {
-    const isEfbStylesheet = PILOT_EFB_STYLESHEETS.some(asset => new URL(asset, self.location.origin).pathname === url.pathname);
-    if (isEfbStylesheet || ['/vendor/liquid-glass/glass.js', '/pilot-glass.js', '/pilot-app-shell.js', '/pilot-flight-deck.js', '/pilot-ofp-checks.js', '/pilot-map-view.js', '/pilot-display.js', '/pilot-cockpit.js', '/pilot-touch-controls.js', '/pilot-ofp-touch.js', '/pilot-instruments.js', '/pilot-weather-viewer.js'].includes(url.pathname)) {
+    const isEfbStylesheet = PILOT_EFB_STYLESHEETS.some(asset => new URL(asset, self.location.origin).pathname === url.pathname) || url.pathname === '/pilot-ledger.css';
+    if (isEfbStylesheet || ['/pilot-session-lock.js', '/pilot-startup.js', '/pilot-ledger.js', '/logbook-insights.js', '/vendor/liquid-glass/glass.js', '/pilot-glass.js', '/pilot-app-shell.js', '/pilot-flight-deck.js', '/pilot-ofp-checks.js', '/pilot-map-view.js', '/pilot-display.js', '/pilot-cockpit.js', '/pilot-touch-controls.js', '/pilot-ofp-touch.js', '/pilot-instruments.js', '/pilot-weather-viewer.js'].includes(url.pathname)) {
       event.respondWith(
         fetch(request)
           .then(response => {

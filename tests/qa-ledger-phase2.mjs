@@ -21,16 +21,26 @@ try{
   await once(server.stdout,'data');
   browser=await chromium.launch({channel:'chrome',headless:true});
   const context=await browser.newContext({viewport:{width:1194,height:834},serviceWorkers:'allow'});
-  const login=await context.request.post(base+'/api/pilot-login',{data:{code}});
-  assert.equal(login.status(),200);
   const p=await context.newPage(),errors=[];
   p.setDefaultTimeout(15000);
-  await p.addInitScript(()=>sessionStorage.setItem('nga-pilot-login-handoff',String(Date.now())));
   p.on('pageerror',err=>errors.push(err.message));
   p.on('dialog',d=>d.accept());
   p.on('response',async r=>{if(r.url().includes('pilot-ledger')&&r.status()>=400)console.log(r.status(),'API response');});
   await context.route('**/*',r=>r.request().url().startsWith(base)?r.continue():r.abort());
   await p.goto(base+'/booking-ops#logbook',{waitUntil:'domcontentloaded'});
+  await p.locator('.nga-splash').waitFor();
+  await p.locator('#code').fill(code);
+  const switchTabs=()=>p.evaluate(()=>{
+    for(const hidden of [true,false]){
+      Object.defineProperty(document,'hidden',{value:hidden,configurable:true});
+      document.dispatchEvent(new Event('visibilitychange'));
+    }
+    delete document.hidden;
+    return !!document.querySelector('.nga-startup,.pilot-session-lock[open]');
+  });
+  assert.equal(await switchTabs(),false);
+  await p.locator('#loginForm button').click();
+  await p.waitForURL(/entry=map.*#logbook$/);
   const q=s=>p.locator('#pilotLedger '+s);
   const click=k=>q('[data-cmd="'+k+'"]').first().click();
   const view=v=>q('select[name=lbNavigate]').selectOption(v);
@@ -40,13 +50,53 @@ try{
     assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1&&document.getElementById('pilotLedger').getBoundingClientRect().right<=innerWidth+1));
   };
   await p.waitForFunction(()=>document.body.dataset.appWorkspace==='logbook'&&!window.NGAPilotLock.locked);
+  assert.equal(await switchTabs(),false);
 
+  if(process.argv.includes('--reports')){
+    await click('go:stats');
+    await q('[data-cmd="go:stats"]').waitFor();
+    assert.match(await q('.lb-card h3').first().innerText(),/No confirmed flights/);
+    await shot('empty-stats');
+  }
   await view('transfer');
   await q('#lb-recover [type=file]').setInputFiles({name:'Recovery.nga',buffer:Buffer.from(bytes),mimeType:'application/octet-stream'});
   await q('#lb-recover [type=password]').fill(password);
   await q('#lb-recover button').click();
   await click('restore');
   await q('.lb-hero').filter({hasText:'68:00'}).waitFor();
+  if(process.argv.includes('--reports')){
+    await click('go:stats');
+    assert.match(await q('.lb-headline').innerText(),/68:00/);
+    for(const [width,height,theme] of [[1194,834,'night'],[834,1194,'day'],[1024,768,'day'],[390,844,'night']]){
+      await p.setViewportSize({width,height});
+      await p.evaluate(t=>document.documentElement.dataset.efbTheme=t,theme);
+      await shot('stats-'+width);
+      await click('go:currency');
+      assert.equal(await q('.lb-passengers .lb-card').count(),2);
+      assert.equal(await q('[name=faaClass]').count(),0);
+      await shot('recency-'+width);
+      await click('go:stats');
+    }
+    await p.setViewportSize({width:1194,height:834});
+    await click('measure:landings');
+    await q('.lb-columns button:not(:disabled)').last().click();
+    await p.locator('.lb-dialog [data-cmd^="edit:"]').first().click();
+    await click('back');
+    assert.equal(await q('[data-cmd="measure:landings"][aria-pressed=true]').count(),1);
+    for(const v of ['routes','events','figures','activity'])await click('report:'+v);
+    await q('[name=lbPeriod]').selectOption('Last 90 days');
+    await click('go:currency');
+    await q('[name=includeFAA]').click();
+    await q('#lb-currency summary').click();
+    await q('[name=faaClass]').waitFor();
+    assert.equal(await q('.lb-passengers .lb-card').count(),4);
+    await click('go:overview');await click('go:currency');
+    assert.equal(await q('[name=includeFAA]').isChecked(),true);
+    await q('[name=includeFAA]').click();
+    assert.equal(await q('.lb-passengers .lb-card').count(),2);
+    assert.deepEqual(errors,[]);
+    console.log('Report views, chart drill-down, return navigation, EASA and FAA checks passed');
+  }else{
   await shot('overview');
   await click('go:book');
   const ids=new Set();
@@ -120,4 +170,5 @@ try{
   assert.equal(after.flights.filter(f=>f.status==='Draft'&&f.model==='Offline update').length,1);
   assert.deepEqual(errors,[]);
   console.log('Offline copy, photo, draft edit after reload and automatic sync checked');
+  }
 }finally{await browser?.close();server.kill();}

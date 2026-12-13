@@ -6,7 +6,7 @@
   const root = document.documentElement;
   const grace = 60 * 60 * 1000;
   const resumeKey = 'nga-pilot-resume-v1';
-  let away = null, expires = 0;
+  let away = null, expires = 0, checking = false, splashDue = false;
   function remember(at) {
     try {
       if (at && expires > at) localStorage.setItem(resumeKey, JSON.stringify({ at, expires }));
@@ -30,11 +30,13 @@
   };
   function protect() {
     root.classList.add('nga-session-pending');
-    if (dialog && !dialog.open) dialog.showModal();
-    if (dialog) dialog.dataset.phase = 'splash';
+    if (dialog && !dialog.open && !document.hidden) dialog.showModal();
+    if (dialog) dialog.dataset.phase = splashDue ? 'splash' : 'unlock';
   }
-  function lock() {
+  function lock(withSplash = false) {
     if (authenticating) return; // The OS authentication sheet is not an app departure.
+    checking = false;
+    splashDue = withSplash;
     away = null; expires = 0; remember(null);
     if (!locked) {
       previousFocus = document.activeElement;
@@ -53,10 +55,12 @@
     form.querySelector('button').disabled = true;
     status.textContent = 'Secure unlock required. Your open flight remains in place.';
     clearTimeout(timer);
-    timer = setTimeout(() => {
-      if (current !== generation || document.hidden) return;
-      dialog.dataset.phase = 'unlock'; unlock.focus({ preventScroll: true });
+    if (splashDue) timer = setTimeout(() => {
+      if (current !== generation) return;
+      dialog.dataset.phase = 'unlock';
+      if (!document.hidden) unlock.focus({ preventScroll: true });
     }, 5000);
+    splashDue = false;
     try {
       // Rapid visibility changes must not send a late logout after a new login.
       if (!clearing) clearing = (async () => {
@@ -144,31 +148,44 @@
     // Both this page and the check still require the server-signed HttpOnly cookie.
     let saved;
     try { saved = JSON.parse(localStorage.getItem(resumeKey)); } catch {}
-    const fresh = recent(handoff) && Date.now() - handoff < 15000;
+    const fresh = recent(handoff);
     if (fresh || (recent(saved?.at) && saved.expires > Date.now())) {
+      checking = true;
       const current = generation;
       json('/api/pilot-session').then(data => {
         if (current !== generation) return;
-        if (document.hidden || !data.session || (!fresh && (data.session.exp * 1000 !== saved.expires || !recent(saved.at)))) return lock();
+        checking = false;
+        if (!data.session || !(data.session.exp * 1000 > Date.now()) ||
+          (!fresh && (data.session.exp * 1000 !== saved.expires || !recent(saved.at)))) return lock();
         expires = data.session.exp * 1000;
-        remember(Date.now());
+        if (document.hidden) away ??= Date.now();
+        remember(away ?? Date.now());
         previousProfile = data.session; locked = false;
-        root.classList.remove('nga-session-pending'); resolveReady();
-      }).catch(() => lock());
-    } else lock();
+        if (away === null) root.classList.remove('nga-session-pending');
+        resolveReady();
+      }).catch(() => { if (current === generation) lock(); });
+    } else lock(true);
   }
   function leave() {
-    if (authenticating || locked || away !== null) return;
+    if (authenticating || away !== null) return;
     away = Date.now();
+    if (locked) return;
     remember(away);
     root.classList.add('nga-session-pending');
   }
   function resume() {
     if (authenticating || document.hidden) return;
-    if (locked) { if (dialog) present(); return; }
+    if (locked) {
+      const elapsed = away !== null && !recent(away);
+      away = null;
+      if (elapsed) return lock(true);
+      if (!checking && dialog && (splashDue || !dialog.open)) present();
+      return;
+    }
     if (away === null) return;
     // iOS freezes timers. Measure elapsed wall time, including BFCache sleeps.
-    if (!recent(away) || !(expires > Date.now())) return lock();
+    if (!recent(away)) return lock(true);
+    if (!(expires > Date.now())) return lock();
     away = null;
     root.classList.remove('nga-session-pending');
   }
