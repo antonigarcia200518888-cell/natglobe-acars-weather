@@ -12,8 +12,8 @@
   <link rel="apple-touch-icon" href="/pilot-natglobe-180.png" />
   <link rel="icon" type="image/png" href="/pilot-natglobe-192.png" />
   <title>NGA Pilot Operations Centre</title>
-  <link rel="stylesheet" href="/pilot-session-lock.css?v=2026-11-23-2" />
-  <script src="/pilot-session-lock.js?v=2026-11-23-2"></script>
+  <link rel="stylesheet" href="/pilot-session-lock.css?v=2026-12-13-1" />
+  <script src="/pilot-session-lock.js?v=2026-12-13-1"></script>
   <script>
     (() => {
       const theme = (() => {
@@ -2947,24 +2947,25 @@
       }
     }
   </style>
-  <link rel="stylesheet" href="/pilot-efb.css?v=2026-11-23-2" />
-  <link rel="stylesheet" href="/pilot-app-reference.css?v=2026-11-23-2" />
-  <link rel="stylesheet" href="/pilot-tools-reference.css?v=2026-11-23-2" />
-  <link rel="stylesheet" href="/pilot-secondary-reference.css?v=2026-11-23-2" />
-  <link rel="stylesheet" href="/pilot-logbook.css?v=2026-11-23-2" />
+  <link rel="stylesheet" href="/pilot-efb.css?v=2026-12-13-1" />
+  <link rel="stylesheet" href="/pilot-app-reference.css?v=2026-12-13-1" />
+  <link rel="stylesheet" href="/pilot-tools-reference.css?v=2026-12-13-1" />
+  <link rel="stylesheet" href="/pilot-secondary-reference.css?v=2026-12-13-1" />
+  <link rel="stylesheet" href="/pilot-logbook.css?v=2026-12-13-1" />
   <link rel="stylesheet" href="/vendor/leaflet/leaflet.css" />
-  <link rel="stylesheet" href="/pilot-rebuild.css?v=2026-11-23-2" />
-  <link rel="stylesheet" href="/pilot-app-shell.css?v=2026-11-23-2" />
+  <link rel="stylesheet" href="/pilot-rebuild.css?v=2026-12-13-1" />
+  <link rel="stylesheet" href="/pilot-app-shell.css?v=2026-12-13-1" />
   <link rel="stylesheet" href="/vendor/maplibre-gl/maplibre-gl.css?v=5.24.0" />
-  <link rel="stylesheet" href="/pilot-premium.css?v=2026-11-23-2" />
-  <link rel="stylesheet" href="/pilot-touch.css?v=2026-11-23-2" />
-  <link rel="stylesheet" href="/pilot-observatory.css?v=2026-11-23-2" />
-  <link rel="stylesheet" href="/pilot-workspaces.css?v=2026-11-23-2" />
-  <link rel="stylesheet" href="/design-tokens.css?v=2026-11-23-2" />
-  <link rel="stylesheet" href="/pilot-command-deck.css?v=2026-11-23-2" />
-  <link rel="stylesheet" href="/pilot-expedition.css?v=2026-11-23-2" />
-  <link rel="stylesheet" href="/pilot-weather-workspace.css?v=2026-11-23-2" />
-  <link rel="stylesheet" href="/pilot-airport-workspace.css?v=2026-11-23-2" />
+  <link rel="stylesheet" href="/pilot-premium.css?v=2026-12-13-1" />
+  <link rel="stylesheet" href="/pilot-touch.css?v=2026-12-13-1" />
+  <link rel="stylesheet" href="/pilot-observatory.css?v=2026-12-13-1" />
+  <link rel="stylesheet" href="/pilot-workspaces.css?v=2026-12-13-1" />
+  <link rel="stylesheet" href="/design-tokens.css?v=2026-12-13-1" />
+  <link rel="stylesheet" href="/pilot-command-deck.css?v=2026-12-13-1" />
+  <link rel="stylesheet" href="/pilot-expedition.css?v=2026-12-13-1" />
+  <link rel="stylesheet" href="/pilot-weather-workspace.css?v=2026-12-13-1" />
+  <link rel="stylesheet" href="/pilot-airport-workspace.css?v=2026-12-13-1" />
+  <link rel="stylesheet" href="/pilot-ledger.css?v=2026-12-13-1" />
 </head>
 <body class="pilot-ops-v2 efb-ui">
   <main class="frame">
@@ -3094,6 +3095,7 @@
         <footer class="ops-globe-footer"><div><span>Active route</span><strong id="opsGlobeRoute">NO FLIGHT SELECTED</strong></div><div><span>View</span><strong id="opsGlobeView">GLOBE</strong></div><span id="opsMapStatus" class="ops-map-status" role="status">Map will load when Home opens</span><button id="mapRetryBtn" type="button" hidden>Retry map</button></footer>
       </section>
       <aside id="homeOperations" class="dashboard-deck" aria-label="Pilot quick deck">
+      <details id="lbHome" hidden></details>
       <header class="dashboard-deck-head"><div><span>Pilot quick deck</span><strong id="quickDeckTitle">Workspaces</strong></div><small>Open a task without losing the active flight.</small></header>
       <nav class="dashboard-actions" aria-labelledby="quickDeckTitle">
         <button class="dashboard-action" type="button" data-dashboard-view="flights" aria-label="Open flight control workspace"><span class="dashboard-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="16" rx="3"></rect><path d="M7 2.5V6M17 2.5V6M2.5 8.5h19"></path><path d="m7 15 10-3-3.25 3L17 18l-10-3Z"></path></svg></span><span>Flight control</span><strong>Open flights</strong><small>Review the queue, assign crew, update decisions, and manage passenger files.</small></button>
@@ -3519,6 +3521,7 @@ LOAD DATA TO CALCULATE.</pre></details>
         </div>
       </div>
       <div id="logbookOpsPane" class="ops-tool-pane" hidden>
+        <section id="pilotLedger" aria-label="Pilot logbook"></section>
         <section id="crewLogbook" class="logbook-app" data-state="loading" aria-label="Crew logbook">
           <header class="logbook-hero">
             <div class="logbook-hero-copy">
@@ -4009,25 +4012,26 @@ END OF MESSAGE</pre>
     <dl class="desk-instruments"><div><dt>Zulu time</dt><dd id="deskZulu">—</dd></div><div><dt>Connection</dt><dd id="deskNetwork">—</dd></div></dl>
     <div class="desk-actions"><button id="deskMap" type="button">Open map <span aria-hidden="true">↗</span></button><button id="deskFlightAction" type="button">Select flight</button><button id="deskWeather" type="button">Brief weather</button></div>
   </dialog>
-  <script src="/pilot-weather-viewer.js?v=2026-11-23-2"></script>
-  <script src="/pilot-file-tools.js?v=2026-11-23-2"></script>
-  <script src="/pilot-weather-summary.js?v=2026-11-23-2"></script>
-  <script src="/pilot-cockpit.js?v=2026-11-23-2"></script>
-  <script src="/pilot-weather-radar.js?v=2026-11-23-2"></script>
-  <script src="/pilot-weather-workspace.js?v=2026-11-23-2"></script>
-  <script src="/pilot-touch-controls.js?v=2026-11-23-2"></script>
-  <script src="/pilot-flight-deck.js?v=2026-11-23-2"></script>
-  <script src="/pilot-flight-context.js?v=2026-11-23-2"></script>
-  <script src="/pilot-imports.js?v=2026-11-23-2"></script>
-  <script src="/pilot-replay.js?v=2026-11-23-2"></script>
-  <script src="/pilot-airfields.js?v=2026-11-23-2"></script>
-  <script src="/pilot-airport-workspace.js?v=2026-11-23-2"></script>
-  <script src="/pilot-fuel-calculator.js?v=2026-11-23-2"></script>
-  <script src="/pilot-app-shell.js?v=2026-11-23-2"></script>
-  <script src="/pilot-map-view.js?v=2026-11-23-2"></script>
-  <script src="/pilot-display.js?v=2026-11-23-2"></script>
-  <script defer src="/vendor/liquid-glass/glass.js?v=2026-11-23-2"></script>
-  <script defer src="/pilot-glass.js?v=2026-11-23-2"></script>
+  <script src="/pilot-weather-viewer.js?v=2026-12-13-1"></script>
+  <script src="/pilot-file-tools.js?v=2026-12-13-1"></script>
+  <script src="/pilot-weather-summary.js?v=2026-12-13-1"></script>
+  <script src="/pilot-cockpit.js?v=2026-12-13-1"></script>
+  <script src="/pilot-weather-radar.js?v=2026-12-13-1"></script>
+  <script src="/pilot-weather-workspace.js?v=2026-12-13-1"></script>
+  <script src="/pilot-touch-controls.js?v=2026-12-13-1"></script>
+  <script src="/pilot-flight-deck.js?v=2026-12-13-1"></script>
+  <script src="/pilot-flight-context.js?v=2026-12-13-1"></script>
+  <script src="/pilot-imports.js?v=2026-12-13-1"></script>
+  <script src="/pilot-replay.js?v=2026-12-13-1"></script>
+  <script src="/pilot-airfields.js?v=2026-12-13-1"></script>
+  <script src="/pilot-airport-workspace.js?v=2026-12-13-1"></script>
+  <script type="module" src="/pilot-ledger.js?v=2026-12-13-1"></script>
+  <script src="/pilot-fuel-calculator.js?v=2026-12-13-1"></script>
+  <script src="/pilot-app-shell.js?v=2026-12-13-1"></script>
+  <script src="/pilot-map-view.js?v=2026-12-13-1"></script>
+  <script src="/pilot-display.js?v=2026-12-13-1"></script>
+  <script defer src="/vendor/liquid-glass/glass.js?v=2026-12-13-1"></script>
+  <script defer src="/pilot-glass.js?v=2026-12-13-1"></script>
   <script src="/vendor/simplewebauthn-browser.js"></script>
   <script src="/vendor/leaflet/leaflet.js"></script>
   <script>
@@ -6065,7 +6069,7 @@ END OF MESSAGE</pre>
         void loadPilotAirportCatalogue();
       } else if (view === 'logbook') {
         toolWorkspaceKicker.textContent = '07 / Crew records';
-        toolWorkspaceTitle.textContent = 'Crew Logbook';
+        toolWorkspaceTitle.textContent = 'Pilot Logbook';
         loadCrewLogbook().catch(() => {});
       } else if (view === 'documents') {
         toolWorkspaceKicker.textContent = '08 / Flight file';

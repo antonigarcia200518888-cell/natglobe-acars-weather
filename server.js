@@ -1,4 +1,5 @@
 import express from 'express';
+import {mountLedger} from './lib/pilot-ledger.js';
 import { mountFlightManagement, DOCUMENT_SCHEMA } from './lib/flight-management.js';
 import {mountAviationImports,IMPORT_SCHEMA} from './lib/aviation-import-routes.js';
 import path from 'path';
@@ -71,7 +72,9 @@ app.use(express.static(path.join(__dirname, 'public'), {
     if (filePath.endsWith('.woff2')) res.setHeader('Access-Control-Allow-Origin', '*');
   }
 }));
-app.use(express.json());
+app.get('/vendor/ledger-zip.js', (req,res)=>res.sendFile(path.join(__dirname,'node_modules','fflate','esm','browser.js')));
+const parseStandardJson=express.json();
+app.use((req,res,next)=>req.path.startsWith('/api/pilot-ledger')?next():parseStandardJson(req,res,next));
 
 const AIRPORT_DB_TTL_MS = 24 * 60 * 60 * 1000;
 const WEATHER_CACHE_TTL_MS = 90 * 1000;
@@ -354,6 +357,13 @@ async function initializeBookingStore() {
 }
 
 const bookingStoreReady = initializeBookingStore();
+// The private ledger never uses the transient booking fallback. The optional
+// local server binds only to loopback and cannot address a production DB.
+const localLedger=process.env.NGA_LOCAL_LEDGER==='1' && process.env.NODE_ENV!=='production' && !process.env.DATABASE_URL;
+const ledgerDb=localLedger?new (await import('@electric-sql/pglite')).PGlite(process.env.NGA_LEDGER_DIR||'memory://'):null;
+mountLedger(app,{auth:requirePilotAccess,crew:requireCrewLogbookAccess,owner:crewLogbookOwner,
+  ready:bookingStoreReady,pool:()=>ledgerDb||bookingPool,catalogue:async()=>[...bundledAirports,...await loadAirportDatabase(),...ledgerAirports],local:localLedger,
+  configured:()=>Boolean(process.env.PILOT_ACCESS_CODE&&process.env.PILOT_SESSION_SECRET?.length>=24)});
 
 async function persistBookingRequest(request) {
   if (!bookingPool) return;
@@ -2963,7 +2973,8 @@ function parseCsv(csvText) {
   });
 }
 
-function normalizeAirportRow(row) {
+let ledgerAirports=[];
+function normalizeAirportRow(row,global=false) {
   const icao = String(row.gps_code || row.ident || '')
     .trim()
     .toUpperCase();
@@ -2975,7 +2986,7 @@ function normalizeAirportRow(row) {
 
   if (!/^[A-Z]{4}$/.test(icao)) return null;
   if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
-  if (!EUROPE_COUNTRIES.has(country)) return null;
+  if (!global && !EUROPE_COUNTRIES.has(country)) return null;
 
   return {
     icao,
@@ -3032,9 +3043,11 @@ async function fetchCsvAirports(url) {
   }
 
   const csv = await res.text();
-  return parseCsv(csv)
-    .map(normalizeAirportRow)
-    .filter(Boolean);
+  const records=parseCsv(csv).map(row=>normalizeAirportRow(row,true)).filter(Boolean);
+  // Keep the existing dispatch search scoped to Europe; reuse this download
+  // for transatlantic logbook history without sending private routes off-site.
+  ledgerAirports=records.filter(a=>!EUROPE_COUNTRIES.has(a.country));
+  return records.filter(a=>EUROPE_COUNTRIES.has(a.country));
 }
 
 function normalizeRunwayEndIdent(value) {
@@ -8152,7 +8165,7 @@ app.get('/api/performance', async (req, res) => {
   }
 });
 
-app.listen(PORT, async () => {
+app.listen(PORT, localLedger?'127.0.0.1':undefined, async () => {
   console.log(`Server running on port ${PORT}`);
   try {
     await loadAirportDatabase();

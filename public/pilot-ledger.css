@@ -1,0 +1,123 @@
+/* Scoped to the personal ledger. Aircraft and crew records retain their own styling. */
+#crewLogbook[hidden],#lbHome[hidden],#lb-print{display:none!important}
+#pilotLedger,.lb-dialog,#lbHome{
+  color:var(--efb-text);font:15px/1.48 var(--efb-font);letter-spacing:normal;text-transform:none;
+  min-width:0;max-width:100%;overflow-wrap:anywhere;
+}
+#pilotLedger{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;padding:clamp(10px,1.8vw,26px);max-width:1680px;margin:auto}
+#pilotLedger :is(h2,h3,p,form,pre),.lb-dialog pre{margin:0;text-transform:none;letter-spacing:normal;color:inherit}
+#pilotLedger h2{font:650 clamp(22px,2.2vw,34px)/1.2 var(--efb-font);letter-spacing:-.04em}
+#pilotLedger h3{font:620 18px/1.3 var(--efb-font)}
+#pilotLedger :is(small,.lb-note),#lbHome p{font:14px/1.45 var(--efb-font);color:var(--efb-secondary);letter-spacing:0}
+#pilotLedger small{font-size:13px;font-weight:550}
+#pilotLedger .lb-head,.lb-line,.lb-dialog header,.lb-hero{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.lb-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0}
+#pilotLedger :is(input:not([type=checkbox]),textarea,select,button,a),.lb-dialog button{
+  display:block;box-sizing:border-box;box-shadow:none;background:var(--efb-soft);border:1px solid var(--efb-line);border-radius:13px;color:var(--efb-text);
+  padding:10px 14px;text-decoration:none;letter-spacing:0;text-transform:none;font:550 15px/1.3 var(--efb-font);max-width:100%;height:auto;white-space:normal;
+}
+#pilotLedger :is(input:not([type=checkbox]),textarea,select){width:100%;background:var(--efb-card);font-size:16px;min-height:48px}
+#pilotLedger :is(label,form,summary){min-width:0;font:550 14px/1.45 var(--efb-font);letter-spacing:normal;color:var(--efb-text);text-transform:none}
+#pilotLedger label{display:grid;gap:5px;align-content:end}
+#pilotLedger label:has([type=checkbox]){display:flex;gap:10px;align-items:center}
+#pilotLedger input[type=checkbox]{width:22px;height:22px;accent-color:#287ee9}
+#pilotLedger textarea{min-height:90px;resize:vertical}
+#pilotLedger nav{gap:4px;padding:5px;border-radius:20px;background:var(--efb-soft)}
+#pilotLedger nav button{border:0;flex:auto;background:none}
+#pilotLedger :is(button.prime,button.on){color:#fff;background:#155bb3}
+#pilotLedger :is(button,a):hover,.lb-dialog button:hover{outline:2px solid #609cea;outline-offset:-2px}
+#pilotLedger [role=status]:not([hidden]){padding:14px 18px;border-radius:14px;background:#ffe5bd;color:#643500}
+#pilotLedger :is(.lb-card,.lb-metric),#lbHome,.lb-dialog{border:1px solid var(--efb-line);background:var(--efb-card);border-radius:18px;padding:16px;min-width:0;box-shadow:inset 0 1px var(--efb-highlight)}
+#pilotLedger .lb-card,#pilotLedger form{display:grid;gap:12px;align-content:start;grid-template-columns:minmax(0,1fr)}
+#pilotLedger form.lb-grid,.lb-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:12px;align-items:end}
+.lb-split{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start}
+.lb-metric{align-self:stretch;display:grid;align-content:center;gap:4px}
+.lb-metric strong{font:550 22px/1.2 var(--efb-mono);font-variant-numeric:tabular-nums}
+#pilotLedger .lb-hero{background:linear-gradient(116deg,#102440,#173c68 65%,#23598a);color:white;padding:clamp(20px,3vw,40px);border-radius:22px}
+#pilotLedger .lb-hero h2{font:480 clamp(36px,4vw,58px)/1.25 var(--efb-mono);letter-spacing:-.05em}
+#pilotLedger .lb-hero small{color:#dcecff;letter-spacing:.04em}
+#pilotLedger .lb-hero button.prime{background:#fff;color:#102440}
+#pilotLedger .lb-list button,.lb-dialog [data-cmd]{display:grid;grid-template-columns:1fr 1fr 1fr auto;align-items:center;gap:6px 12px;width:100%;text-align:left;background:transparent;border:0;border-bottom:1px solid var(--efb-line);border-radius:0}
+.lb-list small:last-child{grid-column:1/-1}
+#pilotLedger summary,#lbHome summary{padding:10px 0;cursor:pointer;font-size:16px}
+#pilotLedger pre,.lb-dialog pre{white-space:pre-wrap;max-width:100%;overflow:auto}
+.lb-dialog{width:min(850px,92vw);max-height:85dvh;margin:auto;overflow:auto}
+.lb-dialog header{position:sticky;top:0;background:var(--efb-card);padding-bottom:10px}
+.lb-dialog::backdrop{background:#0714259c}
+.lb-dialog iframe,.lb-dialog img{width:100%;height:65dvh;object-fit:contain}
+#pilotLedger .lb-sticky{position:sticky;bottom:0;padding:10px;justify-content:flex-end;background:var(--efb-pane);backdrop-filter:var(--efb-filter);border-radius:16px}
+.lb-track{display:flex;height:12px;overflow:hidden;border-radius:8px;margin:12px 0}
+.lb-track i{background:#e3aa4a}.lb-track i:nth-child(2){background:#3482d8}
+.lb-table,.lb-scroll{overflow:auto;max-height:72dvh;overscroll-behavior:contain}
+.lb-table table{width:100%;border-collapse:collapse}
+.lb-table :is(td,th){border-bottom:1px solid var(--efb-line);padding:10px;text-align:right;font:14px var(--efb-mono)}
+.lb-table :is(td,th):first-child{text-align:left}
+.lb-bars{max-height:365px;overflow:auto;display:grid;gap:6px}
+#pilotLedger .lb-bars button{display:flex;justify-content:space-between;align-items:center;gap:12px;text-align:left;background:linear-gradient(to right,#428ce638 var(--pct),transparent var(--pct));border-radius:9px}
+.lb-days{display:flex;flex-wrap:wrap;gap:6px}
+#pilotLedger .lb-days button{background:color-mix(in srgb,#468de3 var(--heat),var(--efb-card))}
+.lb-trend{color:#448cdd;width:100%;height:auto}
+.lb-trend circle{cursor:pointer}
+#lb-map{height:320px;border-radius:14px;overflow:hidden;isolation:isolate}
+#lbHome{padding:8px 14px;margin:6px}
+
+#pilotLedger.lb-full{position:fixed;inset:0;padding:max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));background:var(--efb-base);max-width:none;overflow:auto;z-index:9000;align-content:start}
+#pilotLedger.lb-full :is(nav,.lb-head){display:none}
+#lb-reader{position:fixed;inset:0;width:100vw;height:100dvh;max-height:none;max-width:none;padding:0;border:0;margin:0;background:var(--efb-base)}
+#lb-reader .lb-scroll{max-height:calc(100dvh - 128px)}
+.lb-scroll{border:1px solid var(--efb-line);border-radius:14px;background:var(--efb-card)}
+.lb-scroll.paper,#lb-print{--book:#193453;--rule:#9daebd;--page:#fffdf6;--header:#e6edf2;background:var(--page);color:var(--book)}
+.lb-spread{color:var(--book,var(--efb-text));background:var(--page,var(--efb-card));min-width:max-content;padding:14px;zoom:var(--zoom,1)}
+.lb-spread :is(header,footer){display:flex;justify-content:space-between;align-items:center;font:14px/1.5 var(--efb-font);padding:10px 0;gap:12px}
+.lb-pages{display:flex;gap:16px}
+.lb-spread{width:max-content;min-width:100%}
+.lb-spread footer{font-size:12px;flex-wrap:wrap;max-width:880px}
+.lb-pages>.lb-sheet:only-child{width:100%}
+.lb-sheet{flex:1;table-layout:fixed;border-collapse:separate;border-spacing:0;border-left:1px solid var(--rule,var(--efb-line));border-top:1px solid var(--rule,var(--efb-line));min-width:var(--sheet-width);font:13px/1.15 var(--efb-mono);color:inherit}
+.lb-sheet :is(td,th){border:solid var(--rule,var(--efb-line));border-width:0 1px 1px 0;text-align:center;padding:2px;height:36px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font:inherit;color:inherit;letter-spacing:0}
+.lb-sheet thead{position:sticky;top:0;z-index:2}
+.lb-sheet thead th,.lb-sheet tfoot :is(th,td){background:var(--header,var(--efb-soft));font:600 12px/1.15 var(--efb-font);height:22px}
+.lb-sheet .lb-hour{border-right-style:dotted}
+.lb-sheet .lb-min{background-color:#7293b115}
+.lb-sheet tbody tr{cursor:pointer}
+.lb-sheet tbody tr:hover,.lb-sheet tbody tr:focus{outline:2px solid #3475ce;outline-offset:-2px}
+.review [data-mark=estimate] [data-clock]{background:#efa91455}
+.review [data-mark=missing]{background:#e277771c}
+.review [data-mark=review]{background:#44b56c50}
+.review [data-mark=done]{background:#919ba534}
+@media(max-width:850px){
+  .lb-split{grid-template-columns:1fr}
+  #pilotLedger .lb-list button,.lb-dialog [data-cmd]{grid-template-columns:1fr 1fr}
+  #pilotLedger .lb-head>.lb-actions{align-items:end}
+  #pilotLedger .lb-head label{flex:1}
+  #pilotLedger .lb-head>.lb-actions{flex:1 1 270px;flex-wrap:nowrap}
+  #pilotLedger .lb-head button:not(.prime){display:none}
+  #pilotLedger:not(:has(.lb-hero)) nav{display:none}
+  #pilotLedger nav{flex-wrap:nowrap;overflow-x:auto}
+  #pilotLedger nav button{flex:none}
+  #pilotLedger .lb-scroll{max-height:58dvh}
+  #pilotLedger .lb-actions:has([name=lbPage]){gap:4px}
+  #pilotLedger .lb-actions:has([name=lbPage]) button{font-size:13px;padding:6px}
+  #pilotLedger .lb-actions:has([name=lbPage]) label{font-size:0}
+  #pilotLedger .lb-actions:has([name=lbPage]) select{padding:4px}
+}
+@media print{
+  @page ledger{size:A3 landscape;margin:10mm}
+  html:not(.nga-session-pending) #lb-print, html:not(.nga-session-pending) #lb-print *{visibility:visible}
+  #lb-print{page:ledger}
+  html:has(#lb-print),body:has(#lb-print){display:block!important;position:static!important;height:auto!important;overflow:visible!important;background:white!important;color:#163151!important}
+  body:has(#lb-print)>:not(#lb-print),body:has(#lb-print)::after{display:none!important}
+  #lb-print{display:block!important;font:11pt/1.3 sans-serif;--efb-card:white;--efb-text:#193453;--efb-secondary:#365174}
+  #lb-print .lb-spread{width:100%;min-width:0;break-before:page;padding:0}
+  #lb-print .lb-spread footer{max-width:none}
+  #lb-print .lb-spread:first-of-type{break-before:auto}
+  #lb-print .lb-sheet{min-width:0;width:49%;font-size:8pt}
+  #lb-print .lb-sheet :is(td,th){height:9mm;font-size:7.5pt;white-space:normal;overflow-wrap:anywhere;line-height:1.1}
+  #lb-print .lb-sheet thead th{font-size:7pt}
+  #lb-print .lb-sheet tbody tr{break-inside:avoid}
+  #lb-print .lb-sheet thead{position:static}
+  #lb-print .lb-pages{gap:5mm}
+  #lb-print .lb-grid{grid-template-columns:repeat(5,1fr)}
+  #lb-print .lb-list button{display:flex;justify-content:space-between;width:100%;border:0;border-bottom:1px solid grey;color:#193453;background:white}
+  #lb-print .lb-card{break-inside:avoid}
+}
