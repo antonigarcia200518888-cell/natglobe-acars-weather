@@ -1,4 +1,15 @@
 /* Scoped to the personal ledger. Aircraft and crew records retain their own styling. */
+.lb-field{
+  --efb-base:#071222;--efb-card:#111f32;--efb-pane:#132740f2;--efb-text:#fff;
+  --efb-secondary:#b7c8df;--efb-soft:#1d3049;--efb-line:#405371;--efb-highlight:#7fd2ff;
+  --efb-font:-apple-system,BlinkMacSystemFont,Arial,sans-serif;--efb-mono:ui-monospace,monospace;
+  color-scheme:dark;background:var(--efb-base);margin:0;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)
+}
+.lb-field *{box-sizing:border-box}
+.lb-away body *{visibility:hidden!important}
+.lb-dialog form :is(button,input,select){min-height:48px;display:block;width:100%;margin:12px 0;padding:8px;border-radius:12px;box-sizing:border-box;font:inherit}
+#pilotLedger :is(#lb-secure,#lb-recover){display:grid;gap:14px}
+#pilotLedger #lb-state{font-variant-numeric:tabular-nums;color:var(--efb-secondary)}
 #crewLogbook[hidden],#lbHome[hidden],#lb-print{display:none!important}
 #pilotLedger,.lb-dialog,#lbHome{
   color:var(--efb-text);font:15px/1.48 var(--efb-font);letter-spacing:normal;text-transform:none;
@@ -72,7 +83,9 @@
 .lb-pages{display:flex;gap:16px}
 .lb-spread{width:max-content;min-width:100%}
 .lb-spread footer{font-size:12px;flex-wrap:wrap;max-width:880px}
-.lb-pages>.lb-sheet:only-child{width:100%}
+.lb-pages>.lb-sheet:only-child{width:var(--sheet-width);flex:1 0 var(--sheet-width)}
+.lb-scroll .lb-spread:has(.lb-sheet:only-child){min-width:0}
+.lb-scroll .lb-sheet thead th{white-space:normal;overflow-wrap:normal;line-height:1.15}
 .lb-sheet{flex:1;table-layout:fixed;border-collapse:separate;border-spacing:0;border-left:1px solid var(--rule,var(--efb-line));border-top:1px solid var(--rule,var(--efb-line));min-width:var(--sheet-width);font:13px/1.15 var(--efb-mono);color:inherit}
 .lb-sheet :is(td,th){border:solid var(--rule,var(--efb-line));border-width:0 1px 1px 0;text-align:center;padding:2px;height:36px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font:inherit;color:inherit;letter-spacing:0}
 .lb-sheet thead{position:sticky;top:0;z-index:2}
@@ -81,7 +94,9 @@
 .lb-sheet .lb-min{background-color:#7293b115}
 .lb-sheet tbody tr{cursor:pointer}
 .lb-sheet tbody tr:hover,.lb-sheet tbody tr:focus{outline:2px solid #3475ce;outline-offset:-2px}
-.review [data-mark=estimate] [data-clock]{background:#efa91455}
+.review [data-mark=estimate] [data-clock],.review [data-mark=unresolved] [data-clock]{background:#efa91455}
+.review [data-mark=estimate],.review [data-mark=unresolved]{background:#919ba51f}
+.lb-scroll.paper .lb-pages:has(.lb-sheet:nth-child(2)){background:linear-gradient(90deg,transparent 49%,#0923431c 50%,transparent 51%)}
 .review [data-mark=missing]{background:#e277771c}
 .review [data-mark=review]{background:#44b56c50}
 .review [data-mark=done]{background:#919ba534}
@@ -105,14 +120,14 @@
   @page ledger{size:A3 landscape;margin:10mm}
   html:not(.nga-session-pending) #lb-print, html:not(.nga-session-pending) #lb-print *{visibility:visible}
   #lb-print{page:ledger}
-  html:has(#lb-print),body:has(#lb-print){display:block!important;position:static!important;height:auto!important;overflow:visible!important;background:white!important;color:#163151!important}
+  html:has(#lb-print),body:has(#lb-print){display:block!important;position:static!important;height:auto!important;overflow:visible!important;background:white!important;color:#163151!important;color-scheme:light!important}
   body:has(#lb-print)>:not(#lb-print),body:has(#lb-print)::after{display:none!important}
   #lb-print{display:block!important;font:11pt/1.3 sans-serif;--efb-card:white;--efb-text:#193453;--efb-secondary:#365174}
   #lb-print .lb-spread{width:100%;min-width:0;break-before:page;padding:0}
   #lb-print .lb-spread footer{max-width:none}
   #lb-print .lb-spread:first-of-type{break-before:auto}
   #lb-print .lb-sheet{min-width:0;width:49%;font-size:8pt}
-  #lb-print .lb-sheet :is(td,th){height:9mm;font-size:7.5pt;white-space:normal;overflow-wrap:anywhere;line-height:1.1}
+  #lb-print .lb-sheet :is(td,th){height:9.5mm;font-size:7.5pt;white-space:normal;overflow-wrap:anywhere;line-height:1.1;padding:1px}
   #lb-print .lb-sheet thead th{font-size:7pt}
   #lb-print .lb-sheet tbody tr{break-inside:avoid}
   #lb-print .lb-sheet thead{position:static}

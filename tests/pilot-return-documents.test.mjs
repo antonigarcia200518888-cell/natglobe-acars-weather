@@ -52,7 +52,8 @@ test('SVG preview captures the same positions, fonts, lines and rectangles as th
   assert.equal((await PDFDocument.load(await pdf.save())).getPageCount(),1);
 });
 
-function lockFixture(fetcher) {
+function lockFixture(fetcher,storage=new Map()) {
+  let time=1800000000000;
   const nodes=new Map(),events=new Map(),timers=new Map(),classes=new Set(),calls=[];let timerId=0,modal;
   const make=()=>({dataset:{},children:[],listeners:{},value:'code',disabled:false,hidden:false,
     setAttribute(){},focus(){this.focused=true;},querySelector:by,append(...kids){this.children.push(...kids);},
@@ -61,14 +62,15 @@ function lockFixture(fetcher) {
   const win={addEventListener:(k,fn)=>events.set('window:'+k,fn),dispatchEvent(){},PublicKeyCredential:{},SimpleWebAuthnBrowser:{startAuthentication:async()=>({id:'synthetic'})}};win.top=win;
   const doc={hidden:false,readyState:'complete',activeElement:make(),documentElement:{classList:{add:k=>classes.add(k),remove:k=>classes.delete(k)}},body:make(),
     createElement:()=>modal=make(),addEventListener:(k,fn)=>events.set(k,fn)};
-  const ctx={window:win,document:doc,sessionStorage:{getItem:()=>null,removeItem(){}},Date,Promise,CustomEvent:class {},
-    AbortSignal,fetch:async(url,options)=>{calls.push(url);return fetcher?fetcher(url,options):{ok:true,json:async()=>url==='/api/pilot-session'?{session:{role:'COMMANDER',name:'QA'}}:{role:'COMMANDER',name:'QA'}};},
+  const ctx={window:win,document:doc,sessionStorage:{getItem:()=>null,removeItem(){}},Date:{now:()=>time},Promise,CustomEvent:class {},
+    localStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},
+    AbortSignal,fetch:async(url,options)=>{calls.push(url);return fetcher?fetcher(url,options):{ok:true,json:async()=>url==='/api/pilot-session'?{session:{role:'COMMANDER',name:'QA',exp:1800043200}}:{role:'COMMANDER',name:'QA'}};},
     setTimeout:(fn,delay)=>{timers.set(++timerId,{fn,delay});return timerId;},clearTimeout:id=>timers.delete(id)};
   vm.runInNewContext(read('public/pilot-session-lock.js'),ctx);
-  return {win,doc,by,events,timers,classes,calls,modal};
+  return {win,doc,by,events,timers,classes,calls,modal,advance:ms=>time+=ms};
 }
 
-test('foreground return locks without navigation, keeps the modal above the app and asks for a fresh login',async()=>{
+test('privacy cover resumes at 59:59.999 but requires login at one hour even with duplicate hide events',async()=>{
   const f=lockFixture();await tick();
   assert.equal(f.win.NGAPilotLock.locked,true);assert.equal(f.modal.open,true);
   assert.equal([...f.timers.values()][0].delay,5000);
@@ -76,12 +78,30 @@ test('foreground return locks without navigation, keeps the modal above the app 
   await f.by('form').onsubmit({preventDefault(){}});await tick();
   assert.equal(f.win.NGAPilotLock.locked,false);assert.equal(f.modal.open,false);
   f.doc.hidden=true;f.events.get('visibilitychange')();
-  assert.equal(f.win.NGAPilotLock.locked,true);assert.equal(f.modal.dataset.phase,'splash');
+  assert.ok(f.classes.has('nga-session-pending'));
+  f.advance(3599999);
+  f.doc.hidden=false;f.events.get('visibilitychange')();await tick();
+  assert.equal(f.win.NGAPilotLock.locked,false);assert.equal(f.modal.open,false);
+  assert.equal(f.calls.filter(url=>url==='/api/pilot-logout').length,1);
+  f.doc.hidden=true;f.events.get('visibilitychange')();
+  f.advance(3599999);f.events.get('window:pagehide')();f.advance(1);
   f.doc.hidden=false;f.events.get('visibilitychange')();await tick();
   assert.equal(f.calls.filter(url=>url==='/api/pilot-logout').length,2);
   assert.equal(f.classes.has('nga-session-pending'),true);
   [...f.timers.values()].at(-1).fn();assert.equal(f.modal.dataset.phase,'unlock');
   assert.equal(f.events.has('hashchange'),false);
+});
+
+test('BFCache, cold reopen, manual lock and backward clocks respect the grace boundary',async()=>{
+  const storage=new Map(),f=lockFixture(null,storage);await tick();
+  f.by('form').onsubmit({preventDefault(){}});await tick();
+  f.events.get('window:pagehide')();f.advance(2000);f.events.get('window:pageshow')({persisted:true});
+  assert.equal(f.win.NGAPilotLock.locked,false);
+  const reopened=lockFixture(null,storage);await tick();
+  assert.deepEqual(reopened.calls,['/api/pilot-session']);assert.equal(reopened.win.NGAPilotLock.locked,false);
+  reopened.win.NGAPilotLock.lock();await tick();assert.equal(storage.size,0);
+  f.events.get('window:pagehide')();f.advance(-1);f.events.get('window:pageshow')({persisted:true});
+  assert.ok(f.win.NGAPilotLock.locked);
 });
 
 test('failed verification and another pilot profile never expose the preserved workspace',async()=>{

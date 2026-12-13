@@ -1,15 +1,26 @@
-/* A foreground privacy lock backed by a NEW server-verified login.
+/* Hide the workspace immediately; require a fresh login after one hour away.
    The editor is kept in memory; no flight record is changed by locking.
    Offline unlock is deliberately not simulated. WebAuthn needs a server challenge. */
 (() => {
   if (window.top !== window) return; // Embedded planners inherit their EFB host's lock.
   const root = document.documentElement;
+  const grace = 60 * 60 * 1000;
+  const resumeKey = 'nga-pilot-resume-v1';
+  let away = null, expires = 0;
+  function remember(at) {
+    try {
+      if (at && expires > at) localStorage.setItem(resumeKey, JSON.stringify({ at, expires }));
+      else localStorage.removeItem(resumeKey);
+    } catch { /* Storage restrictions: only the live document can resume. */ }
+  }
+  function recent(at) { return at > 0 && Date.now() >= at && Date.now() - at < grace; }
   root.classList.add('nga-session-pending');
   let resolveReady, dialog, status, unlock, form, previousFocus, previousProfile;
   let locked = true, authenticating = false, generation = 0, timer, cleared = false, clearing;
   let ready = new Promise(resolve => { resolveReady = resolve; });
   window.NGAPilotLock = {
-    get locked() { return locked; }, get ready() { return ready; }, lock: () => lock()
+    get locked() { return locked || away !== null; }, get ready() { return ready; },
+    lock: () => lock(), forget() { expires = 0; remember(null); }
   };
   const json = async (url, options = {}) => {
     const response = await fetch(url, { cache: 'no-store', ...options, signal: AbortSignal.timeout(15000) });
@@ -24,6 +35,7 @@
   }
   function lock() {
     if (authenticating) return; // The OS authentication sheet is not an app departure.
+    away = null; expires = 0; remember(null);
     if (!locked) {
       previousFocus = document.activeElement;
       ready = new Promise(resolve => { resolveReady = resolve; });
@@ -72,6 +84,7 @@
     status.textContent = 'Confirm with Face ID, Touch ID, device PIN, or your pilot access code.';
     try {
       const result = await action();
+      const { session } = await json('/api/pilot-session');
       if (current !== generation || document.hidden) {
         status.textContent = 'Return to Pilot Ops and unlock again.'; return;
       }
@@ -79,7 +92,10 @@
         status.textContent = 'Use the same pilot profile to resume this workspace.';
         await json('/api/pilot-logout', { method: 'POST' }); return;
       }
-      previousProfile = result;
+      if (!session || session.role !== result.role || session.name !== result.name) throw Error('Pilot session changed. Sign in again.');
+      previousProfile = session;
+      expires = session.exp * 1000;
+      remember(Date.now());
       locked = false;
       root.classList.remove('nga-session-pending'); dialog.close();
       form.reset(); resolveReady();
@@ -106,6 +122,7 @@
       <p class="pilot-lock-note">Your device may offer its PIN. Set up a passkey in Profile after signing in with your pilot code.</p>
       <details><summary>Use pilot access code</summary><form><label>Pilot access code<input type="password" autocomplete="current-password" required></label><button type="submit">Unlock with code</button></form></details>
       <p role="status" aria-live="polite" data-status></p><button type="button" data-retry>Retry connection</button>
+      <a style="color:#b4d9ff" href="/pilot-fieldbook.html">Open encrypted offline logbook</a>
       </section>`;
     document.body.append(dialog);
     status = dialog.querySelector('[data-status]'); unlock = dialog.querySelector('[data-unlock]'); form = dialog.querySelector('form');
@@ -125,20 +142,44 @@
     try { handoff = Number(sessionStorage.getItem('nga-pilot-login-handoff')); sessionStorage.removeItem('nga-pilot-login-handoff'); } catch {}
     // One-use UI handoff avoids asking twice immediately after the login page.
     // Both this page and the check still require the server-signed HttpOnly cookie.
-    if (handoff > 0 && Date.now() - handoff >= 0 && Date.now() - handoff < 15000) {
+    let saved;
+    try { saved = JSON.parse(localStorage.getItem(resumeKey)); } catch {}
+    const fresh = recent(handoff) && Date.now() - handoff < 15000;
+    if (fresh || (recent(saved?.at) && saved.expires > Date.now())) {
       const current = generation;
       json('/api/pilot-session').then(data => {
-        if (current !== generation || document.hidden) return;
+        if (current !== generation) return;
+        if (document.hidden || !data.session || (!fresh && (data.session.exp * 1000 !== saved.expires || !recent(saved.at)))) return lock();
+        expires = data.session.exp * 1000;
+        remember(Date.now());
         previousProfile = data.session; locked = false;
         root.classList.remove('nga-session-pending'); resolveReady();
       }).catch(() => lock());
     } else lock();
   }
-  document.addEventListener('visibilitychange', () => {
-    if (authenticating) return;
-    if (document.hidden) lock(); else if (locked && dialog) present();
+  function leave() {
+    if (authenticating || locked || away !== null) return;
+    away = Date.now();
+    remember(away);
+    root.classList.add('nga-session-pending');
+  }
+  function resume() {
+    if (authenticating || document.hidden) return;
+    if (locked) { if (dialog) present(); return; }
+    if (away === null) return;
+    // iOS freezes timers. Measure elapsed wall time, including BFCache sleeps.
+    if (!recent(away) || !(expires > Date.now())) return lock();
+    away = null;
+    root.classList.remove('nga-session-pending');
+  }
+  document.addEventListener('visibilitychange', () => document.hidden ? leave() : resume());
+  window.addEventListener('pagehide', leave);
+  window.addEventListener('pageshow', event => { if (event.persisted) resume(); });
+  window.addEventListener('storage', event => {
+    if (event.key !== resumeKey || locked) return;
+    let active;
+    try { active = JSON.parse(event.newValue); } catch {}
+    if (active?.expires !== expires) lock();
   });
-  window.addEventListener('pagehide', () => { if (!authenticating) lock(); });
-  window.addEventListener('pageshow', event => { if (event.persisted) lock(); });
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount, { once: true }); else mount();
 })();

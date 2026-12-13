@@ -25,12 +25,14 @@ function table(schema,n,slots,totals){
     const no=(n-1)*18+j+1;
     let data={};
     if(f){
-      const notes=[f.remarks,f.endorsement,f.actual!=null?'Actual '+hh(f.actual):'',f.hood!=null?'Hood '+hh(f.hood):'',f.evidence!=='Verified'?f.evidence:''].filter(Boolean).join(' · ');
+      const notes=[f.remarks,f.endorsement,f.actual>0?'Actual '+hh(f.actual):'',f.hood>0&&!/hood\s+\d+:\d+/i.test(f.remarks)?'Hood '+hh(f.hood):'',f.evidence!=='Verified'?f.evidence:''].filter(Boolean).join(' · ');
       data=f.kind==='Simulator'?{simDate:display(f.date),device:f.model,sim:f.total,remarks:notes}:
-        {...f,remarks:notes,date:display(f.date),out:f.utc.out?.slice(11,16),in:f.utc.in?.slice(11,16),[f.engine.toLowerCase()]:f.total};
+        {...f,remarks:notes,date:display(f.date),picName:f.picName||'—',
+          out:f.utc.out?.slice(11,16)||(f.writtenOut?f.writtenOut+'*':''),
+          in:f.utc.in?.slice(11,16)||(f.writtenIn?f.writtenIn+'*':''),[f.engine.toLowerCase()]:f.total};
     }
     const key=f?'edit:'+f.id:'new:'+no;
-    return '<tr data-cmd="'+key+'" data-mark="'+(f?f.evidence==='Estimated'||f.warnings?.length?'estimate':f.evidence==='Reviewed'?'review':'done':'missing')+'" role="button" tabindex="0" aria-label="'+(f?'Review':'Enter')+' flight '+no+'"><th>'+no+'</th>'+
+    return '<tr data-cmd="'+key+'" data-mark="'+(f?f.evidence==='Estimated'||f.warnings?.length?'estimate':f.evidence==='Reviewed'?'review':f.evidence==='Provisional'?'unresolved':'done':'missing')+'" role="button" tabindex="0" aria-label="'+(f?'Review':'Enter')+' flight '+no+'"><th>'+no+'</th>'+
       cols.map(c=>cells(c,data[c[1]],['out','in'].includes(c[1])?'data-clock':'')).join('')+'</tr>';
   }
   const span=schema===left?7:0;
@@ -50,11 +52,11 @@ export function spread(list,n,name,side='both'){
   const totals=pageTotals(rows,n);
   return '<article class="lb-spread"><header><b>'+esc(name)+'</b><span>Personal flying record &nbsp; / &nbsp; '+String(n).padStart(2,'0')+'</span></header><div class="lb-pages">'+
     (side==='right'?'':table(left,n,slots,totals))+(side==='left'?'':table(right,n,slots,totals))+
-    '</div><footer><span>Recorded rows only · blanks unknown or unused · UTC · H : M</span><span>I certify these entries are correct. &nbsp; Pilot __________________ &nbsp; Date __________</span><span>Instructor / reference __________________</span></footer></article>';
+    '</div><footer><span>UTC · H : M · * Written clock only, block time unresolved · Blank = unknown or unused</span><span>I certify these entries are correct. &nbsp; Pilot __________________ &nbsp; Date __________</span><span>Instructor / reference __________________</span></footer></article>';
 }
 export function printHTML(title,content,created){
   const section=document.createElement('section');section.id='lb-print';
-  section.innerHTML='<header>'+esc(title)+' · Created '+esc(created)+' · Working record, not proof of privileges</header>'+content;
+  section.innerHTML='<header>'+esc(title)+' · Created '+esc(created)+' UTC · Working record, not proof of privileges</header>'+content;
   document.querySelector('#lb-print')?.remove();document.body.append(section);
   window.addEventListener('afterprint',()=>section.remove(),{once:true});
   window.print();

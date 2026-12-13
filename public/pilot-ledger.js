@@ -1,7 +1,11 @@
 import {durationKeys,countKeys,flat,fields,labels,daysLeft,day,addDays,today,month,hh,stats,manned,active,verified,airports,normalize,conflict,clocks,taxi,parseNumber,qualTypes,currency,ruleVersion,filterFlights} from './logbook-core.js';
 import {esc as e,download,readTransfer,mapTransfer,sheet,vaultArchive} from './logbook-transfer.js';
 import {spread,printHTML} from './logbook-spread.js';
+import {createArchive,openArchive,verifySnapshot,archiveLimit,checksum} from './ledger-archive.js';
+import {unlockCopy,provision} from './ledger-offline.js';
 
+const field=document.body.classList.contains('lb-field');
+let cache,restore,fieldMessage='',hiddenAt,syncing=false;
 const root=document.getElementById('pilotLedger'),crew=document.getElementById('crewLogbook');
 const reader=document.createElement('dialog');
 reader.id='lb-reader';
@@ -36,9 +40,9 @@ const fmt=(s,k,time=true)=>s[k]==null?(s.flights?'—':time?'00:00':'0'):(time?h
 const limits=()=>Math.max(1,...(state.baseline?.spreads||[]).map(s=>s.spread),...state.flights.map(f=>f.spread));
 const dbDate=()=>new Date().toISOString();
 async function request(path='',data){
-  const r=await fetch(api+path,{cache:'no-store',...(data?{method:'POST',headers:{'Content-Type':'application/json','X-NGA-Ledger':'1'},body:JSON.stringify({...data,revision:state.revision})}:{})});
+  const r=await fetch(api+path,{cache:'no-store',signal:AbortSignal.timeout(30000),...(data?{method:'POST',headers:{'Content-Type':'application/json','X-NGA-Ledger':'1'},body:JSON.stringify({revision:state.revision,...data})}:{})});
   const result=await r.json().catch(()=>({}));
-  if(!r.ok)throw Error(result.error||'Unable to reach the private logbook.');
+  if(!r.ok)throw Object.assign(Error(result.error||'Unable to reach the private logbook.'),{status:r.status});
   return result;
 }
 function message(text){
@@ -86,19 +90,30 @@ function overview(){
   const alerts=reminders(c,today()),drafts=state.flights.filter(f=>f.status==='Draft');
   return '<div class="lb-hero"><div><small>PERSONAL FLYING RECORD &nbsp; / &nbsp; '+e(state.name)+'</small><h2>'+fmt(s,'total')+' <small>flight time</small></h2>'+e(s.flights)+' flights · '+unique(list.map(f=>f.registration)).length+' aircraft</div>'+
     actions(button('Open spread','go:book','prime'),button('Import records','go:transfer'))+'</div>'+
-    grid(metric('Pilot in command',fmt(s,'pic')),metric('Dual received',fmt(s,'dual')),metric('Night',fmt(s,'night')),metric('Landings',fmt(s,'landings',false)))+
+    grid(metric('Pilot in command',fmt(s,'pic')),metric('Dual received',fmt(s,'dual')),metric('Night',fmt(s,'night')),metric('Simulated instrument',fmt(s,'hood')),metric('Landings',fmt(s,'landings',false)))+
     (drafts.length?card('Awaiting confirmation',history(drafts)):'')+
     '<div class="lb-split">'+card('Recent flights',history(sorted(list).slice(0,5))+button('All flights','go:history'))+
     card('Passenger experience',c.results.map(r=>'<p class="lb-line"><span>'+r.agency+(r.night?' · night':' · general')+'</span><b>'+r.recorded+' / '+r.target+'</b></p>').join('')+note('Recorded pairs only. Not a privileges check.')+button('Review evidence','go:currency'))+'</div>'+
     (alerts.length?card('Dates to review',alerts.map(note).join('')):'')+
     '<details class="lb-card" '+(!list.length?'open':'')+'><summary>Profile & in-app reminders</summary><form id="lb-settings">'+
-    input('name','Name as recorded in your logbook · set before first import',state.name,'text','required maxlength="100"')+actions(...[90,60,30,14,7].map(n=>'<label><input type="checkbox" name="r'+n+'" '+((state.settings.remind||[90,60,30,14,7]).includes(n)?'checked':'')+'> '+n+' days</label>'))+
+    input('name','Name for manual entries · restore a .nga backup before editing',state.name,'text','required maxlength="100"')+actions(...[90,60,30,14,7].map(n=>'<label><input type="checkbox" name="r'+n+'" '+((state.settings.remind||[90,60,30,14,7]).includes(n)?'checked':'')+'> '+n+' days</label>'))+
     '<button>Save preferences</button></form></details>'+note('Only confirmed entries contribute. — unknown · * incomplete. Pilot verification is not authority approval.');
+}
+function evidence(kind,target,primary){
+  if(!target)return '';
+  const ids=unique([primary,...(state.links||[]).filter(l=>l.kind===kind&&l.target===String(target)).map(l=>l.document_id)]);
+  const files=state.documents.filter(d=>ids.includes(d.id));
+  const signed=(state.attestations||[]).filter(a=>a.entity===target);
+  return actions(...files.map(d=>button('View '+d.name,'doc:'+d.id)),
+    field?'':button('Link evidence','link:'+kind+':'+target),
+    field||kind==='spread'?'':button('Pilot sign-off','attest:'+kind+':'+target))+
+    signed.map(a=>note('Pilot review · '+a.actor+' · '+a.recorded.slice(0,10)+' · applies to saved revision '+a.digest.slice(0,12)+' only')).join('');
 }
 function book(){
   return actions(button('‹','prev'),select('lbPage','Spread',String(page),Array.from({length:limits()},(_,i)=>String(i+1))),button('›','next'),
     ...['left','both','right'].map(k=>button(k==='both'?'Two pages':k==='left'?'1–8':'9–12','side:'+k,k===side?'on':'')),
     button('−','minus'),button(zoom+'%','resetZoom'),button('+','plus'),button('Fit','fit'),button(paper?'Dark':'Paper','paper'),button(review?'Reading':'Review','review'),button(full?'Exit':'Full screen','full'),button('Print / PDF','print:single'))+
+    evidence('spread',page)+
     (review?note('Grey · recorded    Green · reviewed    Amber · reconstructed    Red · unused or missing'):'')+
     '<div class="lb-scroll '+(paper?'paper ':'')+(review?'review':'')+'" style="--zoom:'+zoom/100+'">'+spread(state.flights,page,state.name,side)+'</div>'+note('Totals reflect recorded rows only. Drafts are in Flight history. Select a row to inspect or enter it.');
 }
@@ -123,6 +138,10 @@ function editor(){
   }
   const correcting=flight.importIndex!=null;
   return (correcting?note('Import row '+(flight.importIndex+1)+' · correct only from evidence. The original source is preserved.'):!flight.id?actions(button('Use active EFB flight','prefill'),button('Select crew entry','go:crew')):actions(button('Revision history','revisions:'+flight.id),button('Void entry','void:'+flight.id)))+
+    (flight.id&&!flight.queued?card('Source & revision',evidence('flight',flight.id,flight.docId)+
+      note(flight.reason||flight.source||'No evidence note')+
+      (flight.writtenOut?note('Written UTC '+flight.writtenOut+' – '+flight.writtenIn+' · Taxi out / in: '+hh(flight.taxiOut)+' / '+hh(flight.taxiIn)):'')+
+      '<details><summary>Field evidence</summary>'+Object.entries(flight.provenance||{}).map(([k,v])=>note(k+' · '+v.status+' · '+v.source)).join('')+'</details>'):'')+
     (flight.flightId?note('Linked EFB file: '+flight.flightId+' · check actual route and timestamps before confirming.'):'')+
     '<form id="lb-flight"><datalist id="lb-reg">'+unique(state.flights.map(f=>f.registration)).map(x=>'<option>'+e(x)+'</option>').join('')+'</datalist>'+sections+
     '<footer class="lb-actions lb-sticky">'+(correcting?button('Cancel','go:transfer')+'<button type="submit" class="prime">Update preview</button>':'<button type="submit" value="draft">'+(flight.status==='Confirmed'?'Move to draft':'Save draft')+'</button><button type="submit" value="confirm" class="prime">Confirm entry</button>')+'</footer></form>';
@@ -154,6 +173,7 @@ function recency(c=current()){
   const agency=filterAgency;
   const cards=c.results.filter(r=>agency==='Both'||r.agency===agency).map(r=>card(r.agency+' · '+(r.night?'Night passengers':'General passengers'),
     '<p class="lb-line"><b>'+e(r.status)+'</b>'+link(r.ref,r.agency==='FAA'?faa(57):easa)+'</p>'+
+    (r.needs.length?note('Not established from verified records: '+r.needs.join(', ')+'.'):'')+
     grid(metric('Recorded pairs',r.recorded+' / '+r.target,r.deficit+' remaining'),metric('Supported',r.supported+' / '+r.target,Math.max(0,r.target-r.supported)+' still needed'))+
     note(r.takeoffs+' T/O · '+r.landings+(r.night&&r.agency==='FAA'?' full stops':' landings')+(r.agency==='EASA'?' · '+r.approaches+' supported approaches':''))+
     note((r.expiry?'Count boundary '+r.expiry+' · '+daysLeft(r.expiry,assessment)+' days. ':'')+(r.supported<r.target?'Review missing evidence or log additional qualifying events.':'Check privileges, limitations and medical before carrying passengers.'))+
@@ -177,7 +197,7 @@ function qualifications(endorsements){
   const list=state.qualifications.filter(q=>!endorsements||['Endorsement','Complex','Training','Flight review','IPC','SEP check'].includes(q.type)),q=editQ;
   return card(q.id?'Revise qualification':'Add qualification', '<form id="lb-qualification">'+grid(select('type','Record type',q.type||(endorsements?'Endorsement':'Licence'),qualTypes),input('title','Title',q.title,'text','required'),input('issue','Issue / completion',q.issue,'date'),input('expiry','Printed expiry',q.expiry,'date'),input('authority','Issuer / instructor',q.authority),select('status','Evidence status',q.status,['Pending','Recorded','Verified','Superseded']),docs(q.docId),input('notes','Limitations / evidence',q.notes))+
     actions('<button class="prime">Save record</button>',q.id?button('New record','newQ'):'')+'</form>'+note('Verified means you checked a linked source, not official approval. Upload a signed endorsement in Documents. Medical expiry is not a fitness assessment.'))+
-    '<div class="lb-split">'+list.map(q=>card(q.title,'<b>'+e(q.type)+' · '+e(q.status)+'</b>'+note([q.authority,q.issue,q.expiry?'Printed '+q.expiry+' ('+daysLeft(q.expiry,today())+' days)':'',q.notes].filter(Boolean).join(' · '))+actions(button('Review','qual:'+q.id),q.docId?button('Evidence','doc:'+q.docId):''))).join('')+'</div>';
+    '<div class="lb-split">'+list.map(q=>card(q.title,'<b>'+e(q.type)+' · '+e(q.status)+'</b>'+note([q.authority,q.issue,q.expiry?'Printed '+q.expiry+' ('+daysLeft(q.expiry,today())+' days)':'',q.notes].filter(Boolean).join(' · '))+actions(button('Review','qual:'+q.id),evidence('qualification',q.id,q.docId)))).join('')+'</div>';
 }
 const categories=['Pilot licence','Medical','FAA verification','IACRA','Training','Skill test','Instructor endorsement','Night rating','Language','Differences','Flight review','Personal logbook','Journey log','Jeppesen photograph','Other'];
 function documents(){
@@ -190,14 +210,14 @@ function documents(){
 }
 function modal(title,content){
   const d=document.createElement('dialog');d.className='lb-dialog';d.innerHTML='<header><b>'+e(title)+'</b><button type="button">Done</button></header>'+content;
-  document.body.append(d);d.querySelector('button').onclick=()=>d.close();d.onclose=()=>d.remove();d.showModal();
+  document.body.append(d);d.querySelector('button').onclick=()=>d.close();d.onclose=()=>d.remove();d.showModal();return d;
 }
 const ranges=['All time','Today','This week','This month','This year','Previous year','Last 30 days','Last 90 days','Last 12 months','Custom'];
 function filters(){
   const list=state.flights;
   return '<details class="lb-card"><summary>Filters · '+e(query.start||'Beginning')+' → '+e(query.end||'Latest')+' · '+rows().length+' rows</summary><form id="lb-filter">'+
     grid(select('period','Period','Custom',ranges),input('start','From',query.start,'date'),input('end','To',query.end,'date'),input('search','Find a flight',query.search,'search'),input('airport','Airport',query.airport),
-    ...['registration','model','country','purpose','role','light','xc','instructorName','phase','evidence','status'].map(k=>select(k,labels[k]||({country:'Country',light:'Light',status:'Status'}[k])||(Array.isArray(flat[k])?k:flat[k]),query[k],[['','Any'],...unique(k==='country'?list.flatMap(f=>f.places.map(p=>p?.country)):k==='light'?['Day','Night']:list.map(f=>f[k]))])))+
+    ...['registration','model','country','purpose','role','light','xc','instructorName','phase','evidence','status'].map(k=>select(k,labels[k]||({country:'Country',light:'Light',status:'Status'}[k])||(Array.isArray(flat[k])?k:flat[k]),query[k],[['','Any'],...unique(k==='country'?list.flatMap(f=>(f.places||[]).map(p=>p?.country)):k==='light'?['Day','Night']:list.map(f=>f[k]))])))+
     actions('<button class="prime">Apply filters</button>',button('Reset','clear'))+'</form></details>';
 }
 function setDates(o){
@@ -211,7 +231,7 @@ function metrics(list){
   return grid(...Object.entries({total:'Total',pic:'PIC',dual:'Dual',solo:'Solo',postPic:'Post-licence PIC',xc:'General XC',picXC:'PIC XC',dualXC:'Dual XC',soloXC:'Solo XC',international:'International',faaXC:'FAA XC · documented',night:'Night',actual:'Actual instrument',hood:'Simulated instrument',ifr:'IFR',se:'Single engine',me:'Multi-engine',sim:'Device · separate',drone:'Drone · separate'}).map(([k,v])=>metric(v,fmt(s,k))),
     ...Object.entries({flights:'Flights',takeoffs:'Takeoffs',landings:'Landings',full:'Full stops',touch:'Touch & go',approaches:'Approaches'}).map(([k,v])=>metric(v,fmt(s,k,false))),
     metric('Types',unique(flights.map(f=>f.model)).length),metric('Registrations',unique(flights.map(f=>f.registration)).length),metric('Airports',unique(flights.flatMap(airports)).length),
-    metric('Known countries',unique(flights.flatMap(f=>f.places.map(p=>p?.country))).length||'—'),
+    metric('Known countries',unique(flights.flatMap(f=>(f.places||[]).map(p=>p?.country))).length||'—'),
     metric('Recorded NM',s.distance==null?'—':s.distance.toFixed(1)+(s.partial.includes('distance')?'*':'')),metric('Average',s.flights?hh(Math.round(s.total/s.flights)):'—'),metric('Longest',s.flights?hh(Math.max(...flights.map(f=>f.total))):'—'),metric('First flight',flights.at(-1)?.date),metric('Most recent',flights[0]?.date))+
     note('Confirmed only · — unknown · * incomplete sum · Devices and drones excluded from flight experience.');
 }
@@ -245,7 +265,7 @@ function mapView(){
   const list=manned(rows()),points=list.flatMap(f=>f.places.filter(Boolean));
   if(!points.length||!window.L){box.textContent='Coordinates or map library unavailable.';return;}
   geo=L.map(box,{scrollWheelZoom:false});
-  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).addTo(geo);
+  if(!state.local)L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).addTo(geo);
   const position=p=>[p.lat,p.lon];
   for(const f of list)if(f.places.every(Boolean))L.polyline(f.places.map(position),{color:'#125797'}).addTo(geo);
   for(const [code,group] of groups(list,airports)){
@@ -293,6 +313,66 @@ function audit(){
   }
   return html+card('Recent changes',button('Download audit trail','auditFile')+state.revisions.map(r=>note(r.recorded.slice(0,16)+'Z · '+r.actor+' · '+r.action)).join(''));
 }
+function protection(){
+  const pass=input('passphrase','Archive passphrase','','password','minlength="14" required autocomplete="off"');
+  const destination=state.local?'Local logbook':'Online · '+state.account;
+  const recovery=state.revision?note('Restore requires an unused logbook. Existing records and preferences will not be overwritten.'):
+    restore?note('From: '+restore.archive.profile.name+' · '+restore.archive.created.slice(0,10))+
+      grid(...['flight','qualification','document','revision'].map(k=>metric(k+'s',restore.archive.manifest[k].count)))+
+      note('Destination: '+destination)+
+      (state.local?'':'<label><input type="checkbox" id="lb-personal"> This is my private, unshared account. Upload my records, documents and audit history to Pilot Ops.</label>')+
+      actions(button('Restore verified archive','restore','prime'),button('Cancel','cancelRestore')):
+    note('Choose your own .nga file. Preview and decryption happen on this device. Your passphrase stays here.'+(state.local?'':' Online restore limit: 8 MiB.'))+
+    '<form id="lb-recover">'+grid(input('file','Recovery archive','','file','accept=".nga" required'),pass)+'<button>Verify & preview</button></form>';
+  return card('Restore logbook',recovery)+card('Recovery & offline access',
+    note('Create a separate passphrase of at least 14 characters. Keep it apart from the backup. A lost passphrase cannot be reset.')+
+    '<form id="lb-secure">'+grid(pass,input('repeat','Confirm passphrase','','password','minlength="14" required autocomplete="off"'))+
+    actions('<button class="prime" value="archive">Save encrypted archive</button>','<button value="device">Download offline copy</button>',
+      '<a href="/pilot-fieldbook.html">Open downloaded logbook</a>')+'</form>'+
+    note('All saved records, drafts, evidence and revisions. 60 MiB archive limit. Browser storage can be evicted. Test offline before travel. Refresh the copy after editing online.'));
+}
+function fieldBar(){
+  return card('Device copy · '+cache.created.slice(0,10),'<div id="lb-state" role="note">'+e(syncLabel())+'</div>'+
+    actions(button('Retry sync','sync'),button('Review conflict','rebase'),button('Export queued drafts','queueFile'),
+      '<a href="/booking-ops#logbook">Back to Pilot Ops</a>'));
+}
+function syncLabel(){
+  return (navigator.onLine?'Network available':'Offline')+' · '+cache.count+' unsent draft(s). '+fieldMessage;
+}
+function restrictCopy(){
+  root.querySelectorAll('#lb-settings,#lb-notes,#lb-upload,#lb-qualification,[data-cmd="go:transfer"],[data-cmd="prefill"],[data-cmd="go:crew"],[data-cmd="solar"],[data-cmd^="void:"],a[download],[value="confirm"],[data-cmd^="qual:"],#lb-map').forEach(el=>el.remove());
+  if(flight.status==='Confirmed')root.querySelectorAll('#lb-flight :is(input,textarea,select,button)').forEach(el=>el.disabled=true);
+}
+
+async function syncCopy(){
+  if(!cache||syncing||!navigator.onLine||!cache.count)return;
+  syncing=true;
+  const local=cache;
+  try{
+    await local.sync(request);
+    if(local!==cache)return;
+    fieldMessage='Drafts acknowledged. Review in Pilot Ops to confirm.';
+  }catch(err){
+    if(local!==cache)return;
+    fieldMessage='Sync paused: '+err.message+' Drafts retained.';
+  }finally{
+    syncing=false;
+    if(local===cache){
+      state=local.display();
+      const label=root.querySelector('#lb-state');
+      if(label)label.textContent=syncLabel();
+      if(view==='history'||view==='overview')render();
+    }
+  }
+}
+function lockCopy(){
+  cache=null;state=null;flight={};drills=[];full=false;
+  document.querySelectorAll('.lb-dialog,#lb-print').forEach(el=>el.remove());
+  if(reader.open){crew.before(root);reader.close();}
+  root.classList.remove('lb-full');
+  root.innerHTML=card('Downloaded logbook','<form id="lb-unseal">'+input('passphrase','Offline passphrase','','password','required autocomplete="off"')+
+    actions('<button class="prime">Unlock copy</button>','<a href="/booking-ops#logbook">Back to Pilot Ops</a>')+'</form><p role="status" hidden></p>');
+}
 function transfer(){
   const keys=['',...Object.keys(flat),'flightId','legacyId','docId'];
   let output=card('Import records','<form id="lb-load">'+input('file','CSV, Excel (.xlsx) or JSON','','file','accept=".json,.csv,.xlsx" required')+'<button class="prime">Read file</button></form>'+
@@ -304,8 +384,10 @@ function transfer(){
     (fileData.qualifications?.length?'<details><summary>Review qualifications</summary><pre>'+e(JSON.stringify(fileData.qualifications,null,2))+'</pre></details>':'')+
     '<label><input type="checkbox" required> I reviewed these rows and their evidence for my own logbook.</label>'+actions('<button class="prime">Confirm batch</button>',button('Discard preview','discard')))+'</form>';
   }
-  return output+filters()+card('Export · filtered entries',actions(...['CSV','XLSX','All spreads','EASA report','FAA report','Yearly','Currency'].map(k=>button(k,'export:'+k)))+
-    note('Reports use confirmed rows and selected filters. Use Print → Save as PDF. Currency uses the assessment date and full history. Decimal hours round to 0.01; exact H:MM retained.'))+
+  return protection()+output+filters()+card('Export · filtered entries',actions(...['CSV','XLSX','All spreads','EASA report','FAA report','Yearly','Currency','Qualifications'].map(k=>button(k,'export:'+k)))+
+    note('All spreads always prints the complete book. Currency uses the assessment date and full history. Use Print → Save as PDF.')+
+    '<form id="lb-selected">'+input('numbers','Paper numbers within filters (optional)','','text','placeholder="1, 4, 20-23"')+
+    actions('<label><input type="checkbox" name="appendix"> Source and discrepancy appendix</label>','<button>Print selected flights</button>')+'</form>')+
     card('Private backup · all dates',actions(button('JSON backup','backup'),button('Vault & audit ZIP','vault'),button('Audit JSON','auditFile'))+note('Protect these unencrypted downloads. JSON restores confirmed records via import review. Original documents and audit trail are exported separately.'))+
     card('Import history',state.batches.map(b=>'<p class="lb-line">'+e(b.created.slice(0,10)+' · '+b.label)+(b.rolled_back?' · Rolled back':button('Roll back','rollback:'+b.id))+'</p>').join(''));
 }
@@ -338,12 +420,16 @@ function render(){
     html=screens[view]();
   }else if(view!=='crew')html=card('Pilot logbook',note(error||'Opening private record…')+button('Retry','reload'));
   root.innerHTML='<header class="lb-head"><div><small>PILOT LOGBOOK'+(state?.local?' · LOCAL':'')+'</small><h2>'+e(view==='add'&&flight.id?'Flight #'+flight.number:tabs[view])+'</h2></div>'+
-    actions(select('lbNavigate','Workspace',view,Object.entries(tabs)),button('Crew records','go:crew'),state?button('+ Flight','go:add','prime'):'' )+'</header>'+
-    (state?'<nav class="lb-actions">'+['overview','book','history','currency','stats','transfer'].map(k=>button(tabs[k],'go:'+k,k===view?'on':'')).join('')+'</nav>':'')+
+    actions(select('lbNavigate','Workspace',view,Object.entries(tabs).filter(([k])=>!field||!['transfer','crew'].includes(k))),field?button('Lock copy','lockCopy'):button('Crew records','go:crew'),state?button('+ Flight','go:add','prime'):'' )+'</header>'+
+    (field?fieldBar():'')+
+    (state?'<nav class="lb-actions">'+['overview','book','history','currency','stats',field?'documents':'transfer'].map(k=>button(tabs[k],'go:'+k,k===view?'on':'')).join('')+'</nav>':'')+
     '<p role="status" hidden></p>'+html;
-  timeline();mapView();
+  timeline();
+  if(field)restrictCopy();else mapView();
 }
 function navigate(next){
+  if(field&&['crew','transfer'].includes(next))return;
+  if(next!=='transfer')restore=null;
   view=next;selection=null;
   if(next==='add')flight={pilot:state.name,date:today(),depZone:'UTC',arrZone:'UTC'};
   if(next==='licences'||next==='endorsements')editQ={};
@@ -366,9 +452,10 @@ function applyMapping(){
 function exportReport(name){
   const list=rows(),d=today();
   if(['CSV','XLSX'].includes(name))return sheet(list,name.toLowerCase(),d);
-  const title=name+' · '+state.name+' · '+(query.start||'Beginning')+' — '+(query.end||'Latest');
+  const title=name+' · '+state.name+(['All spreads','Qualifications','Currency'].includes(name)?'':' · '+(query.start||'Beginning')+' — '+(query.end||'Latest'));
   let content='';
-  if(name==='All spreads')content=Array.from({length:limits()},(_,i)=>spread(list,i+1,state.name)).join('');
+  if(name==='All spreads')content=Array.from({length:limits()},(_,i)=>spread(state.flights,i+1,state.name)).join('');
+  else if(name==='Qualifications')content=state.qualifications.map(q=>card(q.title,note([q.type,q.status,q.issue,q.expiry,q.authority,q.notes].filter(Boolean).join(' · ')))).join('');
   else if(name==='Currency')content=recency();
   else if(name==='Yearly')content=groups(manned(list),f=>f.date.slice(0,4)).map(([k,a])=>card(k,metrics(a))).join('');
   else content=metrics(list)+note(name==='FAA report'?'FAA credit not inferred. Confirm §61.51 basis, XC, sole manipulation and endorsements.':'FCL.050 working summary. Check original evidence and sign-off.')+history(manned(list));
@@ -382,6 +469,44 @@ async function run(fn){
 async function act(cmd){
   const [action,id]=cmd.split(':');
   switch(action){
+    case 'attest':
+    case 'link':{
+      const target=cmd.split(':')[2];
+      const attest=action==='attest';
+      const d=modal(attest?'Pilot review':'Attach original evidence','<form class="lb-card">'+
+        (attest?note('I reviewed this specific saved record as its pilot. This is not an instructor or examiner signature. Unsaved edits are excluded.')+input('code','Your pilot code','','password','required autocomplete="off"'):docs(''))+
+        '<button type="submit">'+(attest?'Confirm review':'Link document')+'</button><p role="status"></p></form>');
+      d.querySelector('form').onsubmit=async ev=>{
+        ev.preventDefault();const form=ev.target;
+        const values=formData(form);form.reset();form.querySelector('button').disabled=true;
+        try{await write('/'+action,{kind:id,target,...values});d.close();}
+        catch(err){form.querySelector('p[role]').textContent=err.message;form.querySelector('button').disabled=false;}
+      };
+      return;
+    }
+    case 'lockCopy':return lockCopy();
+    case 'sync':return syncCopy();
+    case 'queueFile':
+      if(confirm('Download an unencrypted copy of pending drafts for manual review?'))download('Unsent-drafts.json',JSON.stringify(cache.pending()),'application/json');
+      return;
+    case 'rebase':{
+      const latest=await request();
+      if(latest.owner!==state.owner)throw Error('Sign in with the downloaded pilot profile.');
+      if(confirm('Refresh from server revision '+latest.revision+' and retry non-conflicting drafts? Changed drafts will be blocked.')){
+        await cache.rebase(latest);state=cache.display();render();await syncCopy();
+      }
+      return;
+    }
+    case 'restore':{
+      if(!restore||restore.owner!==state.owner)throw Error('Preview the backup for this account first.');
+      const personalAccount=root.querySelector('#lb-personal')?.checked===true;
+      if(!state.local&&!personalAccount)throw Error('Confirm that this is your own private pilot account.');
+      if(!confirm('Restore the reviewed archive to '+(state.local?'this local ledger':state.account+' online')+'?'))return;
+      message('Checking and restoring records…');
+      await write('/recovery/restore',{...restore,personalAccount},'overview');
+      restore=null;page=limits();return;
+    }
+    case 'cancelRestore':restore=null;break;
     case 'go':return navigate(id);
     case 'reload':await reload();break;
     case 'edit':navigate('add');flight=findFlight(id);break;
@@ -389,13 +514,15 @@ async function act(cmd){
     case 'drill':return showDrill(drills[id]);
     case 'prev':page=Math.max(1,page-1);break;
     case 'next':page=Math.min(limits(),page+1);break;
-    case 'side':side=id;break;
+    case 'side':side=id;zoom=100;break;
     case 'minus':zoom=Math.max(40,zoom-10);break;
     case 'plus':zoom=Math.min(170,zoom+10);break;
     case 'resetZoom':zoom=100;break;
     case 'fit':{
       const sheet=root.querySelector('.lb-spread'),box=sheet.parentElement;
-      zoom=Math.max(40,Math.min(120,Math.floor(zoom*box.clientWidth/sheet.getBoundingClientRect().width)));break;
+      const sizes=Array.from(sheet.querySelectorAll('.lb-sheet'),t=>parseFloat(t.style.getPropertyValue('--sheet-width')));
+      const width=sizes.reduce((a,b)=>a+b,28)+(sizes.length-1)*16;
+      zoom=Math.max(35,Math.min(120,Math.floor(100*box.clientWidth/width)));break;
     }
     case 'review':review=!review;break;
     case 'paper':paper=!paper;break;
@@ -421,9 +548,12 @@ async function act(cmd){
     case 'newQ':editQ={};break;
     case 'doc':{
       const d=state.documents.find(d=>d.id===id);
-      return modal(d.name,d.mime==='application/pdf'?'<iframe title="Private document" src="'+api+'/documents/'+id+'"></iframe>':'<img alt="Private evidence" src="'+api+'/documents/'+id+'">');
+      const url=field?URL.createObjectURL(new Blob([cache.document(d.id)],{type:d.mime})):api+'/documents/'+d.id;
+      const dialog=modal(d.name,d.mime==='application/pdf'?'<iframe title="Private document" src="'+e(url)+'"></iframe>':'<img alt="Private evidence" src="'+e(url)+'">');
+      if(field)dialog.addEventListener('close',()=>URL.revokeObjectURL(url),{once:true});
+      return;
     }
-    case 'revisions':return modal('Source and revision history','<pre>'+e(JSON.stringify((await request('/audit')).filter(a=>a.entity===id),null,2))+'</pre>');
+    case 'revisions':return modal('Source and revision history','<pre>'+e(JSON.stringify((field?cache.audit():await request('/audit')).filter(a=>a.entity===id),null,2))+'</pre>');
     case 'void':{const reason=prompt('Reason for voiding this entry?');if(reason)return write('/void',{id,reason},'history');return;}
     case 'rollback':if(confirm('Void unrevised flights and archive unmodified qualifications in this import? Original evidence and audit remain.'))return write('/rollback',{id});return;
     case 'discard':fileData=null;preview=null;break;
@@ -468,10 +598,63 @@ async function act(cmd){
 async function submit(form,submitter){
   const data=formData(form);
   switch(form.id){
+    case 'lb-selected':{
+      const ranges=data.numbers.split(',').map(s=>s.trim()).filter(Boolean).map(s=>{
+        if(!/^\d{1,6}(-\d{1,6})?$/.test(s))throw Error('Use numbers and ranges such as 1, 4, 20-23.');
+        const [from,to=from]=s.split('-').map(Number);
+        if(!from||to<from)throw Error('Check the paper number range.');
+        return [from,to];
+      });
+      const list=active(rows()).filter(f=>f.kind!=='Drone'&&(!ranges.length||ranges.some(([a,b])=>f.number>=a&&f.number<=b)));
+      if(!list.length)throw Error('No matching confirmed records.');
+      const pages=[...new Set(list.map(f=>f.spread))].sort((a,b)=>a-b);
+      let output=pages.map(n=>spread(list,n,state.name+' · SELECTED ONLY')).join('');
+      if(data.appendix)output+='<section style="break-before:page"><h2>Sources & open discrepancies</h2>'+list.map(f=>
+        card('Flight '+f.number+' · '+f.date,note([f.source,f.reason,f.nightReason].filter(Boolean).join(' · ')))).join('')+'</section>';
+      return printHTML('Selected records · totals within selection only',output,today());
+    }
+    case 'lb-unseal':{
+      form.reset();
+      const unlocked=await unlockCopy(data.passphrase);
+      if(!form.isConnected||document.hidden)return;
+      cache=unlocked;state=cache.display();view='overview';page=limits();fieldMessage='';render();return syncCopy();
+    }
+    case 'lb-secure':{
+      if(data.passphrase!==data.repeat)throw Error('Passphrases differ.');
+      form.reset();message('Checking all records and evidence…');
+      const snapshot=await verifySnapshot(await request('/archive'));
+      if(snapshot.profile.revision!==state.revision||snapshot.profile.name!==state.name)throw Error('Reload the current pilot profile.');
+      if(submitter?.value==='device'){
+        if(!navigator.serviceWorker?.controller)throw Error('App shell not installed. Reload once after installation.');
+        await provision(state,snapshot,data.passphrase);
+        message('Encrypted device copy saved. Open it now to check your passphrase.');
+      }else{
+        download('Pilot-ledger-'+today()+'.nga',await createArchive(snapshot,data.passphrase),'application/octet-stream');
+        message('Download requested. Save independently and verify in a fresh local ledger.');
+      }
+      return;
+    }
+    case 'lb-recover':{
+      restore=null;form.reset();
+      const owner=state.owner;
+      if(!state.local&&data.file.size>8*1024*1024-256)throw Error('This archive exceeds the online restore limit. No data uploaded.');
+      if(data.file.size>archiveLimit)throw Error('Maximum recovery file size is 60 MiB.');
+      message('Checking your archive on this device…');
+      const archive=await openArchive(new Uint8Array(await data.file.arrayBuffer()),data.passphrase);
+      const fingerprint=await checksum(new TextEncoder().encode(JSON.stringify(archive.manifest)));
+      if(!form.isConnected||owner!==state.owner)return;
+      restore={archive,owner,confirm:fingerprint};break;
+    }
     case 'lb-settings':return write('/settings',{name:data.name,notes:state.settings.notes||{},remind:[90,60,30,14,7].filter(n=>data['r'+n])});
     case 'lb-notes':return write('/settings',{name:state.name,remind:state.settings.remind||[90,60,30,14,7],notes:data});
     case 'lb-flight':{
       const record={...flight,...data};
+      if(field){
+        const local=cache;
+        await local.save(record);
+        if(cache!==local)return;
+        fieldMessage='Saved to device only.';state=local.display();query={};navigate('history');return syncCopy();
+      }
       if(flight.importIndex!=null){
         if(!data.reason.trim())throw Error('Document the correction and evidence in Sources & sign-off.');
         preview[flight.importIndex].raw=record;validatePreview();return navigate('transfer');
@@ -493,6 +676,7 @@ async function submit(form,submitter){
       return write('/documents',{base64,previous:docId,metadata,name:file.name,mime:file.type});
     }
     case 'lb-load':{
+      if(/logbook[_ -]transfer.*\.xlsx/i.test(data.file.name))throw Error('Outdated provisional workbook. Use the corrected transcription.');
       const file=await readTransfer(data.file);
       if(!Array.isArray(file.flights)||file.flights.length>500||file.flights.some(r=>!r||typeof r!=='object'))throw Error('Expected up to 500 flight objects.');
       if(file.name&&file.version&&file.name.toLowerCase()!==state.name.toLowerCase())throw Error('Backup belongs to a different pilot. Check your profile name.');
@@ -557,8 +741,22 @@ async function open(){
 }
 window.addEventListener('nga-pilot-unlocked',async()=>{
   if(!state)return open();
-  try{const data=await request();if(data.name!==state.name){state=null;location.reload();}}catch{state=null;root.replaceChildren();document.getElementById('lbHome').hidden=true;}
+  try{const data=await request();if(data.owner!==state.owner||data.name!==state.name){restore=null;state=null;location.reload();}}catch{restore=null;state=null;root.replaceChildren();document.getElementById('lbHome').hidden=true;}
 });
 // A cold launch can first invalidate an old session while the foreground lock is shown.
-if(window.NGAPilotLock?.locked)window.NGAPilotLock.ready.then(()=>{if(!state&&!root.childElementCount)open();});
+if(field){
+  lockCopy();
+  window.addEventListener('online',syncCopy);
+  window.addEventListener('offline',()=>{if(cache)root.querySelector('#lb-state').textContent=syncLabel();});
+  document.addEventListener('visibilitychange',()=>{
+    if(document.hidden){hiddenAt=Date.now();document.documentElement.classList.add('lb-away');}
+    else {
+      if(!hiddenAt||Date.now()<hiddenAt||Date.now()-hiddenAt>=3600000)lockCopy();
+      document.documentElement.classList.remove('lb-away');hiddenAt=null;
+      if(cache)syncCopy();
+    }
+  });
+  window.addEventListener('pagehide',lockCopy);
+}
+else if(window.NGAPilotLock?.locked)window.NGAPilotLock.ready.then(()=>{if(!state&&!root.childElementCount)open();});
 else open();

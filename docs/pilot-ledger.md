@@ -1,8 +1,21 @@
 # Pilot Logbook · Pilot Ops
 
-Open [Pilot Ops → Logbook](https://ngaprivateaviation.com/booking-ops#logbook) and sign in with your own pilot profile. The hosted app needs no local server. Follow the first-use steps below. Private files are not included with the deployment.
+## Phase 2 — hosted recovery and offline access
+
+Open [Pilot Ops → Logbook](https://ngaprivateaviation.com/booking-ops#logbook) and sign in with your own private, unshared pilot profile. No local server is required. Private transfers, the pilot database, evidence, keys and screenshots do not belong in source control.
+
+- Use Import & export → Save encrypted archive to download a v2 single-profile snapshot. Includes voids, drafts, source documents, revision snapshots, qualifications, links and attestations. The JSON/CSV/XLSX and vault ZIP remain partial, unencrypted interchange exports. Use the .nga archive for full recovery. Never include a key with its backup.
+- **Before editing the pilot profile**, choose Import & export → Restore logbook. Select your own .nga file, enter its passphrase, then Verify & preview. Decryption and preview happen on-device. Verify the source, counts and destination. Confirm your private account and choose Restore verified archive. The decrypted records and evidence are transferred over HTTPS to the signed-in profile in PostgreSQL, not the passphrase. The hosted request limit is 8 MiB including the request envelope. A new, untouched logbook is required; this is not a merge. Restores cannot replace or duplicate existing records. If you have existing records, export them first and reconcile separately. Do not delete them.
+- Run tests/ledger-recovery.test.mjs and tests/pilot-ledger.test.mjs against isolated PGlite. The opt-in historical regression needs PILOT_LEDGER_TRANSFER and PILOT_LEDGER_PACKAGE. Never use live credentials. No backup scheduling or external destination is configured.
+- Version 2 format: 8 ASCII bytes NGA-LB02, salt 16, random IV 12, AES-256-GCM ciphertext and 16-byte tag. Authenticate the first 36 bytes as associated data. Derive the key with PBKDF2-HMAC-SHA256, 600000 iterations, UTF-8 passphrase. Decrypted UTF-8 JSON has a dated manifest, profile and table arrays. SHA-256 checksums cover serialized tables and original documents, which use base64. See public/ledger-archive.js and lib/ledger-recovery.js. Limits: 60 MiB archive, 2 MiB per file.
+- Device copy is opt-in. Open /pilot-fieldbook.html after downloading. The service worker caches static assets only for this feature. IndexedDB stores encrypted payloads. Unlock separately, retry sync after signing in, compare conflicts before rebasing, never clear device storage with unsent work. Backgrounded copies require a passphrase after an hour; a new offline document always requires it. Offline saves are drafts only. The copy must be refreshed manually after connected edits.
+- New additive tables: pl_link, pl_attestation, pl_receipt and pl_recovery. Pilot review is a record hash and authenticated acknowledgement, not third-party certification. Review privacy, individual authentication, TLS, backups, rate limits, physical iPad testing and database safeguards before any separate deployment decision.
+
+The first-use steps below are for manual entry or legacy imports only. Do not import older transfers again after restoring an archive. Private files are not included with the deployment.
 
 ## Optional development setup
+
+Set NGA_LEDGER_DIR to a private absolute folder outside the repo before starting the local launcher. Use the same folder for each run.
 
 Use a private OS account. From the repository, with Node 20+ and the project dependencies installed (including development dependencies):
 

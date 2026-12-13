@@ -58,7 +58,7 @@
     }
     button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
   </style>
-  <link rel="stylesheet" href="/design-tokens.css?v=2026-12-13-1" />
+  <link rel="stylesheet" href="/design-tokens.css?v=2026-12-13-2" />
 </head>
 <body class="efb-ui efb-offline">
   <main>
@@ -68,6 +68,7 @@
     <p>The EFB cannot reach operations and this device has no previously authenticated application shell. Passenger records and private documents are never stored on this offline page.</p>
     <p>Reconnect to the network, then retry. Do not use stale operational information as a substitute for current weather, NOTAM, performance, or flight-release checks.</p>
     <button type="button" onclick="location.reload()">Retry connection</button>
+    <button type="button" onclick="location.assign('/pilot-fieldbook.html')">Open downloaded logbook</button>
   </main>
 </body>
 </html>

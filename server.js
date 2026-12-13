@@ -362,6 +362,7 @@ const bookingStoreReady = initializeBookingStore();
 const localLedger=process.env.NGA_LOCAL_LEDGER==='1' && process.env.NODE_ENV!=='production' && !process.env.DATABASE_URL;
 const ledgerDb=localLedger?new (await import('@electric-sql/pglite')).PGlite(process.env.NGA_LEDGER_DIR||'memory://'):null;
 mountLedger(app,{auth:requirePilotAccess,crew:requireCrewLogbookAccess,owner:crewLogbookOwner,
+  verifyCode:(req,code)=>pilotAccessProfiles().some(p=>p.active&&p.role===req.pilotSession.role&&p.name===req.pilotSession.name&&p.code===code),
   ready:bookingStoreReady,pool:()=>ledgerDb||bookingPool,catalogue:async()=>[...bundledAirports,...await loadAirportDatabase(),...ledgerAirports],local:localLedger,
   configured:()=>Boolean(process.env.PILOT_ACCESS_CODE&&process.env.PILOT_SESSION_SECRET?.length>=24)});
 

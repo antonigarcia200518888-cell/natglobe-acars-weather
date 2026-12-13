@@ -45,3 +45,20 @@ CREATE TABLE IF NOT EXISTS pl_revision (
  actor text NOT NULL, action text NOT NULL, recorded timestamptz NOT NULL DEFAULT now(),
  snapshot jsonb NOT NULL, PRIMARY KEY(owner_key,seq)
 );
+CREATE TABLE IF NOT EXISTS pl_link (
+ owner_key text REFERENCES pl_pilot, kind text NOT NULL CHECK(kind IN ('flight','qualification','spread')),
+ target text NOT NULL, document_id uuid NOT NULL, PRIMARY KEY(owner_key,kind,target,document_id),
+ FOREIGN KEY(owner_key,document_id) REFERENCES pl_document(owner_key,id)
+);
+CREATE TABLE IF NOT EXISTS pl_attestation (
+ owner_key text REFERENCES pl_pilot, id uuid NOT NULL, entity uuid NOT NULL, kind text NOT NULL,
+ actor text NOT NULL, recorded timestamptz NOT NULL DEFAULT now(), digest text NOT NULL, statement text NOT NULL,
+ PRIMARY KEY(owner_key,id)
+);
+CREATE TABLE IF NOT EXISTS pl_receipt (
+ owner_key text REFERENCES pl_pilot, request_id uuid NOT NULL, digest text NOT NULL, result jsonb NOT NULL,
+ PRIMARY KEY(owner_key,request_id)
+);
+CREATE TABLE IF NOT EXISTS pl_recovery (
+ owner_key text REFERENCES pl_pilot PRIMARY KEY, digest text NOT NULL, restored_at timestamptz NOT NULL DEFAULT now()
+);

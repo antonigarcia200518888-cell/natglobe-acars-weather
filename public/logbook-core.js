@@ -72,6 +72,12 @@ export function normalize(raw,confirmed=true){
     }
   }
   for(const k of ['flightId','docId','legacyId'])f[k]=String(raw[k]||'').slice(0,100);
+  f.provenance={};
+  for(const [key,entry] of Object.entries(raw.provenance||{})){
+    if(!Object.hasOwn(flat,key)||!['Estimated','Transcribed','Pilot correction','Documented','Unresolved'].includes(entry?.status)||
+      !entry.source?.trim()||entry.source.length>500)throw Error('Provide a source and evidence status for '+key);
+    f.provenance[key]={status:entry.status,source:entry.source.trim()};
+  }
   for(const k of ['registration','from','to','stops','touchPoints','faaClass'])f[k]=f[k].toUpperCase();
   if(!validDate(f.date))throw Error('Enter a real calendar date.');
   if(f.number!=null){
@@ -82,10 +88,25 @@ export function normalize(raw,confirmed=true){
     if(!f.spread||!f.row)throw Error('Include both spread and row.');
     f.number=(f.spread-1)*18+f.row;
   }
-  if(confirmed&&(!f.registration||!f.model||!f.pilot||f.kind==='Flight'&&(!f.from||!f.to||!f.picName||[f.engine,f.category,f.role].includes('Unknown'))))throw Error('Pilot, aircraft, category, operation, role, registration, PIC and route required.');
+  // A working transcription may have an unreadable PIC. Never infer the
+  // examiner's name or silently promote a missing identity to verified status.
+  const missingPIC=!f.picName&&!(f.number&&f.source&&f.reason&&f.provenance.picName?.status==='Unresolved'&&!verified(f));
+  if(confirmed&&(!f.registration||!f.model||!f.pilot||f.kind==='Flight'&&(!f.from||!f.to||missingPIC||[f.engine,f.category,f.role].includes('Unknown'))))throw Error('Pilot, aircraft, category, operation, role, registration, PIC and route required.');
+  for(const key of ['writtenOut','writtenIn']){
+    const value=raw[key];
+    if(value!=null&&value!==''){
+      if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(value))throw Error('Check written clock.');
+      f[key]=String(value);
+    }
+  }
   if(confirmed&&f.date>today())throw Error('Future flights must remain drafts.');
   const calc=clocks(f);
-  f.utc=calc.utc; f.block=calc.block;
+  f.utc=calc.utc; f.block=calc.block;f.taxiOut=calc.before;f.taxiIn=calc.after;
+  if(f.allocation==='Unknown'&&raw.sourceTaxi!=null){
+    const pair=raw.sourceTaxi;
+    if(!Array.isArray(pair)||pair.length!==2||pair.some(v=>!Number.isInteger(v)||v<0)||pair[0]+pair[1]!==f.ground)throw Error('Check the recorded taxi split.');
+    f.sourceTaxi=pair;f.taxiOut??=pair[0];f.taxiIn??=pair[1];
+  }
   f.air??=calc.air;
   if(confirmed&&!f.total)throw Error('Enter qualifying time. Block time is not automatically credited.');
   if(f.total!=null)for(const k of durationKeys)if(k!=='air'&&f[k]>f.total)throw Error(k+' exceeds qualifying time.');
@@ -167,6 +188,8 @@ export function currency(entries,quals,date,options={}){
   const recent=active(entries).filter(f=>f.date<=date);
   const documents=quals.filter(q=>q.status==='Verified'&&q.docId&&q.issue&&q.issue<=date);
   const current=t=>documents.find(q=>q.type===t&&(!q.expiry||q.expiry>=date));
+  const last=types=>documents.filter(q=>types.includes(q.type)).sort((a,b)=>b.issue.localeCompare(a.issue))[0];
+  const review=last(['Flight review','Review alternative']),reviewEnd=review&&month(review.issue,24,true);
   const results=[];
   for(const faa of [false,true])for(const night of [false,true]){
     const target=faa||!night?3:1,details=[];
@@ -206,14 +229,23 @@ export function currency(entries,quals,date,options={}){
       const later=details.filter(x=>x.boundary>b&&(supported<target||!x.reason));
       return Math.min(...['to','ld',...(!faa&&supported>=target?['ap']:[])].map(k=>later.reduce((s,x)=>s+(k==='ap'?(night?x.f.nightApproaches:x.f.approaches):x[k]),0)))<target;
     }):null;
-    const privilege=faa?!!current('FAA certificate'):!!current('SEP')?.expiry;
+    const pending=faa?[
+      !current('FAA certificate')&&'Certificate',
+      (!reviewEnd||reviewEnd<date)&&'Review or alternative',
+      !current('FAA medical')?.expiry&&'Medical basis'
+    ]:[
+      !current('Licence')&&'Licence',
+      !current('Medical')?.expiry&&'Medical',
+      (className!=='SEP Land'||!current('SEP')?.expiry)&&'Class / type',
+      night&&!ir&&!documents.some(q=>q.type==='Endorsement'&&/night/i.test(q.title)&&(!q.expiry||q.expiry>=date))&&'Night privilege'
+    ];
+    const needs=pending.filter(Boolean);
+    const privilege=!needs.length;
     const status=night&&options.dayOnly?'Not applicable':ir?'IR alternative · verify scope':!recent.length?'Unknown':recorded<target?'Insufficient':
-      supported<target||!privilege?'Pending documentation':daysLeft(expiry,date)<=14?'Expiring soon':'Count met';
+      supported<target||!privilege?'Pending documentation':daysLeft(expiry,date)<=14?'Count expires soon':'Numerical count met';
     results.push({agency:faa?'FAA':'EASA',night,target,takeoffs,landings,approaches,supported,recorded,deficit:Math.max(0,target-recorded),status,expiry,boundaries,details,
-      ref:faa?'§61.57('+(night?'b':'a')+')':'FCL.060(b)('+(night?'2':'1')+')'});
+      needs,ref:faa?'§61.57('+(night?'b':'a')+')':'FCL.060(b)('+(night?'2':'1')+')'});
   }
-  const last=types=>documents.filter(q=>types.includes(q.type)).sort((a,b)=>b.issue.localeCompare(a.issue))[0];
-  const review=last(['Flight review','Review alternative']),reviewEnd=review&&month(review.issue,24,true);
   const sep=quals.filter(q=>q.type==='SEP'&&q.expiry&&(!q.issue||q.issue<=date)&&['Recorded','Verified'].includes(q.status)).sort((a,b)=>b.expiry.localeCompare(a.expiry))[0];
   const start=sep&&[addDays(priorDate(sep.expiry,12),1),sep.issue||''].sort().at(-1);
   const pool=sep?recent.filter(f=>f.date>=start&&f.date<=sep.expiry&&f.className==='SEP Land'&&f.category==='Aeroplane'&&f.kind==='Flight'):[];

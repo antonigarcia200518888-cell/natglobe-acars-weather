@@ -4,7 +4,7 @@ import {randomBytes} from 'node:crypto';
 import {homedir} from 'node:os';
 import path from 'node:path';
 import {mkdir} from 'node:fs/promises';
-const dir=path.join(process.env.LOCALAPPDATA||path.join(homedir(),'.local','share'),'NatGlobe','pilot-ledger-v1');
+const dir=process.env.NGA_LEDGER_DIR||path.join(process.env.LOCALAPPDATA||path.join(homedir(),'.local','share'),'NatGlobe','pilot-ledger-v1');
 await mkdir(dir,{recursive:true,mode:0o700});
 const code=randomBytes(8).toString('hex').toUpperCase();
 for(const k of Object.keys(process.env))if(/^PILOT_(SECONDARY|DISPATCH|VIEWER)_CODE$/.test(k))delete process.env[k];

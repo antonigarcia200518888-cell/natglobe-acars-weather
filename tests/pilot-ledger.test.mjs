@@ -4,6 +4,7 @@ import {readFile} from 'node:fs/promises';
 import express from 'express';
 import {PGlite} from '@electric-sql/pglite';
 import {mountLedger,schema} from '../lib/pilot-ledger.js';
+import {checksum} from '../public/ledger-archive.js';
 import {placesFor,solar} from '../lib/logbook-solar.js';
 import {hh,normalize,localUtc,taxi,stats,conflict,pageTotals,filterFlights,currency,addDays} from '../public/logbook-core.js';
 
@@ -102,4 +103,28 @@ test('rerunnable migration, isolated pilots, immutable audit, stale saves, dupli
   const revisions=(await call('/audit')).filter(a=>a.entity===original.id);
   assert.equal(revisions.length,2);assert.equal(revisions[0].snapshot.record.remarks,'');assert.equal(revisions[1].snapshot.record.remarks,'Updated');
   assert.equal((await call('/audit',null,'Crew Two')).length,0);
+
+  // Hosted restore: the browser computes its preview without sending the
+  // archive. Never use a pilot identifier from the file as the destination.
+  const archive=await call('/archive');
+  const target=await call('',null,'Crew Two');
+  const confirm=await checksum(new TextEncoder().encode(JSON.stringify(archive.manifest)));
+  const packet={archive,confirm,revision:0,owner:target.owner,personalAccount:true};
+  const restore='/recovery/restore';
+  await call(restore,packet,'',401);
+  await call(restore,packet,'Dispatch',403);
+  await call(restore,packet,'Crew Three',403);
+  await call(restore,{...packet,personalAccount:false},'Crew Two',403);
+  await call(restore,{...packet,confirm:'bad'},'Crew Two',422);
+  const existing=await call();
+  await call(restore,{...packet,owner:existing.owner,revision:existing.revision},'Crew One',409);
+  assert.equal((await call('',null,'Crew Two')).flights.length,0);
+  assert.ok((await call(restore,packet,'Crew Two')).restored);
+  const recovered=await call('',null,'Crew Two');
+  assert.equal(recovered.account,'Crew Two');
+  assert.deepEqual(recovered.flights,existing.flights);
+  assert.equal(await call('/documents/'+id,null,'Crew Two'),'%PDF-1.7');
+  assert.ok((await call(restore,{...packet,revision:recovered.revision},'Crew Two')).duplicate);
+  assert.equal((await call('',null,'Crew Three')).flights.length,0);
+  assert.deepEqual((await call()).flights,existing.flights);
 });
